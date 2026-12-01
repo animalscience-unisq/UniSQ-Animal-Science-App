@@ -1,91 +1,63 @@
 import { useState } from 'react';
 import Panel, { CenteredResult } from '../Panel';
-import { dataLayer } from '../../lib/dataLayer';
+import { SEVERITY_COLORS } from '../../lib/stationHelpers';
 import { POINTS_PER_CORRECT_QUIZ_ANSWER, POINTS_RESCUE_COMPLETE, treatmentScore } from '../../lib/scoring';
-import { SEVERITY_COLORS, zoneStyle } from '../../lib/stationHelpers';
 import { useActivityStore } from '../../stores/activityStore';
-import { useUiStore } from '../../stores/uiStore';
-import type { Participant, RescueStation, Site } from '../../types';
+import type { RescueStation } from '../../types';
 
 type Step = 'encounter' | 'notes' | 'quiz' | 'treatment' | 'complete';
 
-interface Props {
+interface RescueFlowProps {
   station: RescueStation;
-  participant: Participant | null;
-  sites: Site[];
+  onComplete: (payload: { quizCorrect: number; treatmentSelected: number[] }, scoreDelta: number) => Promise<void>;
+  onClose: () => void;
 }
 
-export default function RescueFlow({ station, participant, sites }: Props) {
-  const progress = useActivityStore((s) => s.progress[station.id]);
-  const applyProgress = useActivityStore((s) => s.applyProgress);
-  const totalScore = useActivityStore((s) => s.score);
-  const closePanel = useUiStore((s) => s.closePanel);
-  const showMessage = useUiStore((s) => s.showMessage);
-
+export default function RescueFlow({ station, onComplete, onClose }: RescueFlowProps) {
   const [step, setStep] = useState<Step>('encounter');
   const [quizStep, setQuizStep] = useState(0);
   const [quizSelected, setQuizSelected] = useState<number | null>(null);
   const [quizCorrect, setQuizCorrect] = useState(0);
+  const [showExpl, setShowExpl] = useState(false);
   const [treatSel, setTreatSel] = useState<number[]>([]);
   const [treatDone, setTreatDone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const totalScore = useActivityStore((s) => s.score);
 
-  const sc = SEVERITY_COLORS[station.severity];
-  const site = sites.find((s) => s.name === station.zone || s.name.toUpperCase().includes(station.zone));
-  const zc = zoneStyle(station.zone, site?.color, site?.name);
+  const sev = SEVERITY_COLORS[station.severity];
+  const question = station.quiz[quizStep];
 
-  function answerQuiz(i: number) {
-    if (quizSelected !== null) return;
-    setQuizSelected(i);
-    if (i === station.quiz[quizStep].ans) setQuizCorrect((c) => c + 1);
-  }
+  const header = (
+    <>
+      <div style={{ fontSize: 11, letterSpacing: 2, color: sev.text, textTransform: 'uppercase' }}>
+        {station.severity} · {station.locationLabel}
+      </div>
+      <div style={{ fontSize: 20, fontWeight: 'bold', color: '#f0fdf4' }}>{station.animal}</div>
+    </>
+  );
 
-  function toggleTreat(i: number) {
+  const toggleTreatment = (i: number) => {
     if (treatDone) return;
     setTreatSel((sel) => (sel.includes(i) ? sel.filter((x) => x !== i) : [...sel, i]));
-  }
+  };
 
-  async function completeRescue() {
-    if (!participant || submitting) return;
+  const finishTreatment = async () => {
+    setTreatDone(true);
     setSubmitting(true);
-    const scoreDelta = quizCorrect * POINTS_PER_CORRECT_QUIZ_ANSWER + treatmentScore(station.treatments, treatSel) + POINTS_RESCUE_COMPLETE;
-    try {
-      await dataLayer.submitRescueCompletion(participant, station.id, { quizCorrect, treatmentSelected: treatSel }, scoreDelta);
-      applyProgress(
-        { stationId: station.id, status: 'completed', scoreEarned: (progress?.scoreEarned ?? 0) + scoreDelta, quizCorrect, treatmentSelected: treatSel, updatedAt: new Date().toISOString() },
-        scoreDelta,
-      );
-      setStep('complete');
-    } catch {
-      showMessage('Could not save — will retry when back online.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
+    const tScore = treatmentScore(station.treatments, treatSel);
+    const quizScore = quizCorrect * POINTS_PER_CORRECT_QUIZ_ANSWER;
+    await onComplete({ quizCorrect, treatmentSelected: treatSel }, tScore + quizScore + POINTS_RESCUE_COMPLETE);
+    setSubmitting(false);
+    setStep('complete');
+  };
 
   if (step === 'encounter') {
     return (
-      <Panel headerBg={`linear-gradient(135deg,${sc.bg},#0a1a0d)`} headerBorder={sc.border} onBack={closePanel} backLabel="← Back to map" header={
-        <>
-          <div style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
-            <span className="tag2" style={{ background: sc.bg, color: sc.text, border: `1px solid ${sc.border}` }}>{station.severity}</span>
-            <span className="tag2" style={{ background: zc.bg, color: zc.text }}>{zc.label}</span>
-          </div>
-          <div style={{ fontSize: 30, marginBottom: 4 }}>{station.emoji}</div>
-          <div style={{ fontSize: 20, fontWeight: 'bold', color: '#f0fdf4' }}>{station.animal}</div>
-          <div style={{ fontSize: 11, color: '#6b9e70' }}>📍 {station.locationLabel}</div>
-        </>
-      }>
+      <Panel onBack={onClose} header={header} headerBorder={sev.border}>
         <div className="pan-body">
-          <div className="sbox">🚨 <strong>Incident:</strong><br />{station.description}</div>
-          <div style={{ background: '#1a0a0a', border: '1px solid #f97316', borderRadius: 8, padding: 10, marginBottom: 14, fontSize: 11, color: '#fdba74' }}>
-            🏥 <strong>Referral:</strong> {station.referral}
-          </div>
-          <button className="btn-p" onClick={() => setStep('quiz')}>
-            🧠 Start Assessment Quiz
-            <span style={{ fontSize: 11, color: '#86efac', fontWeight: 'normal', display: 'block', marginTop: 3 }}>Answer {station.quiz.length} clinical questions</span>
-          </button>
-          <button className="btn-g" onClick={() => setStep('notes')}>📔 View Field Notes &amp; Species Info</button>
+          <div style={{ fontSize: 40, textAlign: 'center', margin: '10px 0 16px' }}>{station.emoji}</div>
+          <div className="sbox" style={{ borderColor: sev.border }}>{station.description}</div>
+          <button className="btn-r" onClick={() => setStep('notes')}>🚨 Respond to this callout →</button>
         </div>
       </Panel>
     );
@@ -93,70 +65,75 @@ export default function RescueFlow({ station, participant, sites }: Props) {
 
   if (step === 'notes') {
     return (
-      <Panel headerBorder="#1a4a22" onBack={() => setStep('encounter')} header={
-        <>
-          <div style={{ fontSize: 26 }}>{station.emoji}</div>
-          <div style={{ fontSize: 18, fontWeight: 'bold', color: '#f0fdf4' }}>{station.animal}</div>
-        </>
-      }>
+      <Panel onBack={() => setStep('encounter')} header={header} headerBorder={sev.border}>
         <div className="pan-body">
-          <div className="sbox"><div style={{ fontSize: 11, fontWeight: 'bold', color: '#86efac', marginBottom: 6 }}>📋 Field Observation Notes</div>{station.fieldNotes}</div>
-          <div className="sbox"><div style={{ fontSize: 11, fontWeight: 'bold', color: '#86efac', marginBottom: 6 }}>🌿 Conservation Status</div>{station.conservationStatus}</div>
-          <div className="sbox"><div style={{ fontSize: 11, fontWeight: 'bold', color: '#86efac', marginBottom: 6 }}>🏥 Referral</div>{station.referral}</div>
+          <div className="flabel">Species field notes</div>
+          <div className="sbox">{station.fieldNotes}</div>
+          <div className="flabel">Conservation status</div>
+          <div className="sbox">{station.conservationStatus}</div>
           {station.videoId && (
-            <>
-              <div style={{ fontSize: 11, fontWeight: 'bold', color: '#86efac', marginBottom: 6, marginTop: 14 }}>▶ Species Video</div>
-              <div className="yt" style={{ marginBottom: 14 }}>
-                <iframe src={`https://www.youtube.com/embed/${station.videoId}?rel=0&modestbranding=1`} allowFullScreen />
-              </div>
-            </>
+            <div className="yt">
+              <iframe src={`https://www.youtube.com/embed/${station.videoId}`} title="Briefing video" allowFullScreen />
+            </div>
           )}
-          <button className="btn-p" onClick={() => setStep('quiz')}>🧠 Begin Assessment Quiz →</button>
+          <button className="btn-p" onClick={() => { setStep('quiz'); setQuizStep(0); setQuizSelected(null); setShowExpl(false); }}>
+            Continue to assessment →
+          </button>
         </div>
       </Panel>
     );
   }
 
   if (step === 'quiz') {
-    const q = station.quiz[quizStep];
-    return (
-      <Panel headerBg="#0a1a1a" headerBorder="#1a4a44" header={
-        <>
-          <div style={{ fontSize: 10, letterSpacing: 3, color: '#4aa4a0', textTransform: 'uppercase', marginBottom: 6 }}>Q{quizStep + 1} of {station.quiz.length}</div>
-          <div style={{ display: 'flex', gap: 5 }}>
-            {station.quiz.map((_, i) => (
-              <div key={i} style={{ flex: 1, height: 4, borderRadius: 2, background: i < quizStep ? '#22c55e' : i === quizStep ? '#60a5fa' : '#1a3a3a' }} />
-            ))}
+    if (!question) {
+      return (
+        <Panel header={header} headerBorder={sev.border}>
+          <div className="pan-body">
+            <button className="btn-r" onClick={() => setStep('treatment')}>Proceed to treatment →</button>
           </div>
-        </>
-      }>
+        </Panel>
+      );
+    }
+    return (
+      <Panel header={header} headerBorder={sev.border}>
         <div className="pan-body">
-          <div style={{ fontSize: 10, color: '#6b9e70', marginBottom: 8 }}>{station.emoji} {station.animal}</div>
-          <div className="sbox" style={{ fontSize: 14, fontWeight: 'bold', color: '#f0fdf4', lineHeight: 1.6, marginBottom: 16 }}>{q.q}</div>
-          {q.opts.map((opt, i) => {
-            let bg = '#0d1a10', border = '#1a4a22', col = '#d4f0d4';
-            if (quizSelected !== null) {
-              if (i === q.ans) { bg = '#14532d'; border = '#22c55e'; col = '#f0fdf4'; }
-              else if (i === quizSelected) { bg = '#450a0a'; border = '#ef4444'; col = '#fca5a5'; }
-            }
-            const mark = quizSelected !== null && i === q.ans ? ' ✓' : quizSelected !== null && i === quizSelected ? ' ✗' : '';
+          <div className="flabel">Question {quizStep + 1} of {station.quiz.length}</div>
+          <div style={{ fontSize: 15, color: '#f0fdf4', fontWeight: 'bold', marginBottom: 14 }}>{question.q}</div>
+          {question.opts.map((opt, i) => {
+            const isAns = i === question.ans;
+            const picked = quizSelected === i;
+            let bg = '#0d1a10';
+            let border = '#1a4a22';
+            if (showExpl && isAns) { bg = '#0d2a14'; border = '#22c55e'; }
+            else if (showExpl && picked && !isAns) { bg = '#2a0d0d'; border = '#ef4444'; }
             return (
-              <button key={i} onClick={() => answerQuiz(i)} style={{ display: 'block', width: '100%', background: bg, border: `1px solid ${border}`, borderRadius: 10, padding: '12px 14px', color: col, fontFamily: 'inherit', fontSize: 13, cursor: quizSelected === null ? 'pointer' : 'default', textAlign: 'left', marginBottom: 8 }}>
-                <span style={{ color: '#4a7a4e', marginRight: 8 }}>{String.fromCharCode(65 + i)}.</span>{opt}{mark}
+              <button
+                key={opt}
+                className="adm-btn"
+                style={{ background: bg, borderColor: border, color: '#e8f0e0', marginBottom: 8 }}
+                disabled={showExpl}
+                onClick={() => {
+                  setQuizSelected(i);
+                  setShowExpl(true);
+                  if (isAns) setQuizCorrect((c) => c + 1);
+                }}
+              >
+                {opt}
               </button>
             );
           })}
-          {quizSelected !== null && (
+          {showExpl && (
             <>
-              <div style={{ background: '#0d1f0a', border: '1px solid #22c55e44', borderRadius: 10, padding: 12, marginBottom: 12 }}>
-                <div style={{ fontSize: 10, letterSpacing: 2, color: '#4aa44a', marginBottom: 5 }}>💡 EXPLANATION</div>
-                <div style={{ fontSize: 13, color: '#d4f0d4', lineHeight: 1.6 }}>{q.expl}</div>
-              </div>
-              <button className="btn-p" style={{ textAlign: 'center' }} onClick={() => {
-                if (quizStep + 1 < station.quiz.length) { setQuizStep((s) => s + 1); setQuizSelected(null); }
-                else setStep('treatment');
-              }}>
-                {quizStep + 1 < station.quiz.length ? 'Next Question →' : 'Proceed to Treatment →'}
+              <div className="sbox" style={{ marginTop: 10 }}>{question.expl}</div>
+              <button
+                className="btn-p"
+                onClick={() => {
+                  setQuizStep((s) => s + 1);
+                  setQuizSelected(null);
+                  setShowExpl(false);
+                }}
+              >
+                {quizStep + 1 < station.quiz.length ? 'Next question →' : 'Proceed to treatment →'}
               </button>
             </>
           )}
@@ -167,65 +144,42 @@ export default function RescueFlow({ station, participant, sites }: Props) {
 
   if (step === 'treatment') {
     return (
-      <Panel headerBg="#1a0a00" headerBorder="#ea580c44" header={
-        <>
-          <div style={{ fontSize: 10, letterSpacing: 3, color: '#fb923c', textTransform: 'uppercase', marginBottom: 4 }}>Treatment Plan</div>
-          <div style={{ fontSize: 17, fontWeight: 'bold', color: '#f0fdf4' }}>Select all correct actions</div>
-          <div style={{ fontSize: 11, color: '#9a6a44' }}>Incorrect choices affect your score</div>
-        </>
-      }>
+      <Panel header={header} headerBorder={sev.border}>
         <div className="pan-body">
-          <div style={{ fontSize: 11, color: '#6b9e70', marginBottom: 12 }}>{station.emoji} {station.animal}</div>
+          <div className="flabel">Select every action you would take (multi-select)</div>
           {station.treatments.map((t, i) => {
             const sel = treatSel.includes(i);
-            let bg = '#0d1a10', border = '#1a4a22', col = '#d4f0d4', badge: string | null = null;
-            if (!treatDone) {
-              if (sel) { bg = '#0d2a40'; border = '#3b82f6'; col = '#f0fdf4'; badge = '✓'; }
-            } else if (t.ok && sel) { bg = '#14532d'; border = '#22c55e'; col = '#f0fdf4'; badge = '✓ Correct'; }
-            else if (t.ok && !sel) { bg = '#1a2a14'; border = '#22c55e88'; col = '#86efac'; badge = 'Should include'; }
-            else if (!t.ok && sel) { bg = '#450a0a'; border = '#ef4444'; col = '#fca5a5'; badge = '✗ Wrong'; }
+            let border = '#1a4a22';
+            let bg = '#0d1a10';
+            if (treatDone) { border = t.ok ? '#22c55e' : sel ? '#ef4444' : '#1a4a22'; bg = t.ok ? '#0d2a14' : sel ? '#2a0d0d' : '#0d1a10'; }
+            else if (sel) { border = '#f59e0b'; bg = '#2a1a0d'; }
             return (
-              <button key={i} onClick={() => toggleTreat(i)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', background: bg, border: `1px solid ${border}`, borderRadius: 10, padding: '12px 14px', color: col, fontFamily: 'inherit', fontSize: 13, cursor: treatDone ? 'default' : 'pointer', textAlign: 'left', marginBottom: 8 }}>
-                <span>{t.label}</span>{badge && <span style={{ fontSize: 11 }}>{badge}</span>}
+              <button key={t.label} className="adm-btn" style={{ background: bg, borderColor: border, color: '#e8f0e0', marginBottom: 8 }} onClick={() => toggleTreatment(i)} disabled={treatDone}>
+                {t.label}
               </button>
             );
           })}
-          {treatDone ? (
-            <button className="btn-p" style={{ textAlign: 'center' }} disabled={submitting} onClick={completeRescue}>🏆 {submitting ? 'Saving…' : 'Complete Rescue! →'}</button>
-          ) : (
-            <button className="btn-r" style={{ textAlign: 'center' }} onClick={() => setTreatDone(true)}>Submit Treatment Plan</button>
+          {!treatDone && (
+            <button className="btn-r" disabled={treatSel.length === 0 || submitting} onClick={finishTreatment}>
+              {submitting ? 'Saving…' : 'Confirm treatment plan →'}
+            </button>
           )}
         </div>
       </Panel>
     );
   }
 
-  // complete
-  const rows: [string, string][] = [
-    ['Species:', station.animal],
-    ['Location:', station.locationLabel],
-    ['Referral:', station.referral],
-    ['Status:', 'Referred ✓'],
-  ];
   return (
-    <div className="panel-scrim">
+    <Panel header={header} headerBorder="#22c55e">
       <CenteredResult>
-        <div style={{ fontSize: 52, marginBottom: 8 }}>🏆</div>
-        <div style={{ fontSize: 10, letterSpacing: 4, color: '#f59e0b', textTransform: 'uppercase', marginBottom: 6 }}>Rescue Complete</div>
-        <div style={{ fontSize: 20, fontWeight: 'bold', color: '#f0fdf4', marginBottom: 4 }}>{station.animal}</div>
-        <div style={{ fontSize: 13, color: '#86efac', marginBottom: 18 }}>Successfully assessed and referred</div>
-        <div style={{ background: '#0d2a14', border: '1px solid #22c55e44', borderRadius: 12, padding: 14, marginBottom: 14, width: '100%', textAlign: 'left' }}>
-          <div style={{ fontSize: 10, color: '#4a7a4e', letterSpacing: 2, marginBottom: 8 }}>FIELD LOG</div>
-          {rows.map(([label, val], i) => (
-            <div key={label} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: i < rows.length - 1 ? '1px solid #1a4a2244' : 'none' }}>
-              <span style={{ fontSize: 11, color: '#4a7a4e' }}>{label}</span>
-              <span style={{ fontSize: 11, color: '#d4f0d4', textAlign: 'right', maxWidth: '60%' }}>{val}</span>
-            </div>
-          ))}
+        <div style={{ fontSize: 56, marginBottom: 14 }}>🚑</div>
+        <div style={{ fontSize: 20, fontWeight: 'bold', color: '#f0fdf4', marginBottom: 6 }}>Rescue logged</div>
+        <div className="sbox" style={{ textAlign: 'left', marginBottom: 14 }}>
+          <strong>Referral:</strong> {station.referral}
         </div>
-        <div style={{ fontSize: 20, fontWeight: 'bold', color: '#f59e0b', marginBottom: 6 }}>Total: {totalScore}</div>
-        <button className="btn-p" style={{ textAlign: 'center', maxWidth: 240 }} onClick={closePanel}>🗺 Back to Map</button>
+        <div style={{ fontSize: 13, color: '#86efac', marginBottom: 20 }}>total score {totalScore}</div>
+        <button className="btn-p" style={{ maxWidth: 280, textAlign: 'center' }} onClick={onClose}>Back to map</button>
       </CenteredResult>
-    </div>
+    </Panel>
   );
 }

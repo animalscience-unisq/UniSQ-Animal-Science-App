@@ -1,37 +1,41 @@
-import { useEffect, useMemo, useState } from 'react';
-import MapView from './components/MapView';
-import TopBar from './components/TopBar';
-import Drawer from './components/Drawer';
-import ProximityToast from './components/ProximityToast';
-import MessageBar from './components/MessageBar';
-import JoinScreen from './components/JoinScreen';
-import AdminLogin from './components/admin/AdminLogin';
-import AdminPanel from './components/admin/AdminPanel';
-import ObservationFlow from './components/observation/ObservationFlow';
-import RescueFlow from './components/rescue/RescueFlow';
+import { useEffect, useState } from 'react';
 import { dataLayer } from './lib/dataLayer';
 import * as offline from './lib/offlineDb';
+import { applyBranding, fetchBranding } from './lib/branding';
 import { useGeolocation } from './hooks/useGeolocation';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useProximity } from './hooks/useProximity';
-import { isStationDone } from './lib/stationHelpers';
-import { useActivityStore } from './stores/activityStore';
 import { useSessionStore } from './stores/sessionStore';
+import { useActivityStore } from './stores/activityStore';
 import { useUiStore } from './stores/uiStore';
+import { isStationDone } from './lib/stationHelpers';
+import TopBar from './components/TopBar';
+import Drawer from './components/Drawer';
+import MapView from './components/MapView';
+import ProximityToast from './components/ProximityToast';
+import MessageBar from './components/MessageBar';
+import JoinScreen from './components/JoinScreen';
+import ObservationFlow from './components/observation/ObservationFlow';
+import RescueFlow from './components/rescue/RescueFlow';
+import AdminLogin from './components/admin/AdminLogin';
+import AdminPanel from './components/admin/AdminPanel';
 import type { Station } from './types';
 
-type AppPhase = 'loading' | 'join' | 'ready';
+type Phase = 'loading' | 'join' | 'ready';
 
-function App() {
-  const [phase, setPhase] = useState<AppPhase>('loading');
+export default function App() {
+  const [phase, setPhase] = useState<Phase>('loading');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [joinBusy, setJoinBusy] = useState(false);
   const [panToStationId, setPanToStationId] = useState<string | null>(null);
 
   const activity = useSessionStore((s) => s.activity);
   const participant = useSessionStore((s) => s.participant);
+  const lecturer = useSessionStore((s) => s.lecturer);
   const setActivity = useSessionStore((s) => s.setActivity);
   const setParticipant = useSessionStore((s) => s.setParticipant);
+  const setLecturer = useSessionStore((s) => s.setLecturer);
+  const leaveActivity = useSessionStore((s) => s.leaveActivity);
 
   const progress = useActivityStore((s) => s.progress);
   const score = useActivityStore((s) => s.score);
@@ -40,119 +44,106 @@ function App() {
   const positionOverrides = useActivityStore((s) => s.positionOverrides);
   const notified = useActivityStore((s) => s.notified);
   const setProgress = useActivityStore((s) => s.setProgress);
+  const applyProgress = useActivityStore((s) => s.applyProgress);
   const setFilter = useActivityStore((s) => s.setFilter);
   const setPositionOverride = useActivityStore((s) => s.setPositionOverride);
   const markNotified = useActivityStore((s) => s.markNotified);
-  const applyProgress = useActivityStore((s) => s.applyProgress);
+  const resetSession = useActivityStore((s) => s.resetSession);
 
-  const panel = useUiStore((s) => s.panel);
   const drawerOpen = useUiStore((s) => s.drawerOpen);
+  const panel = useUiStore((s) => s.panel);
   const toast = useUiStore((s) => s.toast);
   const message = useUiStore((s) => s.message);
   const loginOpen = useUiStore((s) => s.loginOpen);
   const openDrawer = useUiStore((s) => s.openDrawer);
   const closeDrawer = useUiStore((s) => s.closeDrawer);
   const openPanel = useUiStore((s) => s.openPanel);
+  const closePanel = useUiStore((s) => s.closePanel);
   const showToast = useUiStore((s) => s.showToast);
   const clearToast = useUiStore((s) => s.clearToast);
-  const showMessage = useUiStore((s) => s.showMessage);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
 
   const online = useOnlineStatus();
-  const geo = useGeolocation(activity ? { lat: activity.set.centre[0], lng: activity.set.centre[1] } : { lat: 0, lng: 0 });
+  const fallbackCentre = activity ? { lat: activity.set.centre[0], lng: activity.set.centre[1] } : { lat: 0, lng: 0 };
+  const geo = useGeolocation(fallbackCentre);
 
-  // ---- Startup: try to resume a previous session ----
+  // ---- Apply any lecturer-set custom app icon, independent of which
+  // activity (if any) the device resumes into below. ----
+  useEffect(() => {
+    fetchBranding().then(applyBranding).catch(() => {});
+  }, []);
+
+  // ---- Bootstrap: try to resume the last joined activity from cache ----
   useEffect(() => {
     (async () => {
       const lastId = await offline.readLastActivityId();
-      if (!lastId) {
-        setPhase('join');
-        return;
+      if (lastId) {
+        const bundle = await dataLayer.loadActivity(lastId);
+        if (bundle) {
+          const savedParticipant = await dataLayer.getSavedParticipant(bundle.set.id);
+          if (savedParticipant) {
+            setActivity(bundle);
+            setParticipant(savedParticipant);
+            const { progress: p, score: sc } = await dataLayer.fetchProgress(savedParticipant);
+            setProgress(p, sc);
+            const existingLecturer = await dataLayer.getCurrentLecturer();
+            if (existingLecturer) setLecturer(existingLecturer);
+            setPhase('ready');
+            return;
+          }
+        }
       }
-      const bundle = await dataLayer.loadActivity(lastId);
-      if (!bundle) {
-        setPhase('join');
-        return;
-      }
-      const savedParticipant = await dataLayer.getSavedParticipant(lastId);
-      if (!savedParticipant) {
-        setActivity(bundle);
-        setPhase('join');
-        return;
-      }
-      setActivity(bundle);
-      setParticipant(savedParticipant);
-      const { progress: p, score: sc } = await dataLayer.fetchProgress(savedParticipant);
-      setProgress(p, sc);
-      setPhase('ready');
+      setPhase('join');
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function handleJoin(code: string, name: string, studentId: string) {
+  const handleJoin = async (code: string, displayName: string, studentId: string) => {
     setJoinBusy(true);
     setJoinError(null);
     try {
       const bundle = await dataLayer.findActivityByJoinCode(code);
       if (!bundle) {
-        setJoinError("That join code doesn't match an active activity.");
+        setJoinError('No activity found for that join code. Check with your lecturer.');
         return;
       }
-      const p = await dataLayer.joinActivity(bundle.set.id, name, studentId || undefined);
+      const p = await dataLayer.joinActivity(bundle.set.id, displayName, studentId || undefined);
       setActivity(bundle);
       setParticipant(p);
       const { progress: prog, score: sc } = await dataLayer.fetchProgress(p);
       setProgress(prog, sc);
       setPhase('ready');
     } catch (e) {
-      setJoinError(e instanceof Error ? e.message : 'Could not join — please try again.');
+      setJoinError(e instanceof Error ? e.message : 'Something went wrong joining this activity.');
     } finally {
       setJoinBusy(false);
     }
-  }
+  };
 
-  function openStation(station: Station) {
-    if (dragMode) return;
-    setPanToStationId(station.id);
-    if (!isStationDone(station, progress) && participant) {
-      dataLayer.markStationFound(participant, station.id);
-      if (!progress[station.id]) {
-        applyProgress({ stationId: station.id, status: 'found', scoreEarned: 0, updatedAt: new Date().toISOString() }, 0);
-      }
-    }
-    openPanel({ screen: station.type === 'observation' ? 'observation' : 'rescue', stationId: station.id });
-  }
+  const handleLeave = () => {
+    leaveActivity();
+    resetSession();
+    setPhase('join');
+  };
 
-  function handleDragMove(station: Station, lat: number, lng: number) {
-    setPositionOverride(station.id, lat, lng);
-    dataLayer.updateStationPosition(station.id, lat, lng);
-    showMessage(`${station.type === 'observation' ? station.title : station.animal} moved`);
-  }
+  const isDone = (station: Station) => isStationDone(station, progress);
 
   useProximity(
     activity?.stations ?? [],
     geo.position,
     activity?.set.proximityMetres ?? 40,
-    (s) => isStationDone(s, progress),
+    isDone,
     notified,
     markNotified,
-    (station, distance) => showToast({ stationId: station.id, distance }),
+    (station, distance) => {
+      if (participant) void dataLayer.markStationFound(participant, station.id);
+      showToast({ stationId: station.id, distance });
+    },
   );
-
-  const observationTotals = useMemo(() => {
-    const total = (activity?.stations ?? []).filter((s) => s.type === 'observation').length;
-    const done = (activity?.stations ?? []).filter((s) => s.type === 'observation' && isStationDone(s, progress)).length;
-    return { done, total };
-  }, [activity, progress]);
-  const rescueTotals = useMemo(() => {
-    const total = (activity?.stations ?? []).filter((s) => s.type === 'rescue').length;
-    const done = (activity?.stations ?? []).filter((s) => s.type === 'rescue' && isStationDone(s, progress)).length;
-    return { done, total };
-  }, [activity, progress]);
 
   if (phase === 'loading') {
     return (
-      <div className="center-scrim">
+      <div className="center-scrim" style={{ display: 'flex' }}>
         <div className="spinner" />
       </div>
     );
@@ -162,7 +153,15 @@ function App() {
     return <JoinScreen onJoin={handleJoin} error={joinError} busy={joinBusy} />;
   }
 
-  const activeStation = panel && panel.screen !== 'admin' ? activity.stations.find((s) => s.id === panel.stationId) : undefined;
+  const observationStations = activity.stations.filter((s) => s.type === 'observation');
+  const rescueStations = activity.stations.filter((s) => s.type === 'rescue');
+  const observationCount = { done: observationStations.filter(isDone).length, total: observationStations.length };
+  const rescueCount = { done: rescueStations.filter(isDone).length, total: rescueStations.length };
+
+  const toastStation = toast ? activity.stations.find((s) => s.id === toast.stationId) : null;
+  const panelStation = panel && (panel.screen === 'observation' || panel.screen === 'rescue')
+    ? activity.stations.find((s) => s.id === panel.stationId)
+    : null;
 
   return (
     <div className="app-shell">
@@ -176,24 +175,25 @@ function App() {
         positionOverrides={positionOverrides}
         playerPos={geo.position}
         panToStationId={panToStationId}
-        onStationClick={openStation}
-        onDragMove={handleDragMove}
-        onMapClick={closeDrawer}
+        onStationClick={(station) => {
+          if (dragMode) return;
+          setPanToStationId(station.id);
+          openPanel({ screen: station.type, stationId: station.id });
+        }}
+        onDragMove={(station, lat, lng) => setPositionOverride(station.id, lat, lng)}
+        onMapClick={() => {}}
       />
 
       <TopBar
         title={activity.set.name}
         score={score}
-        observationCount={observationTotals}
-        rescueCount={rescueTotals}
+        observationCount={observationCount}
+        rescueCount={rescueCount}
         gpsStatus={geo.status}
         gpsAccuracy={geo.accuracy}
         online={online}
         filter={filter}
-        onFilterChange={(f) => {
-          setFilter(f);
-          openDrawer();
-        }}
+        onFilterChange={setFilter}
         onMenuClick={openDrawer}
       />
 
@@ -205,33 +205,77 @@ function App() {
         progress={progress}
         playerPos={geo.position}
         onClose={closeDrawer}
-        onSelect={(s) => {
-          closeDrawer();
-          openStation(s);
+        onSelect={(station) => {
+          setPanToStationId(station.id);
+          openPanel({ screen: station.type, stationId: station.id });
         }}
-        onOpenLogin={() => setLoginOpen(true)}
+        onOpenLogin={() => {
+          closeDrawer();
+          if (lecturer) openPanel({ screen: 'admin' });
+          else setLoginOpen(true);
+        }}
       />
 
-      {toast && (() => {
-        const s = activity.stations.find((st) => st.id === toast.stationId);
-        return s ? (
-          <ProximityToast station={s} distance={toast.distance} onOpen={() => { clearToast(); openStation(s); }} onDismiss={clearToast} />
-        ) : null;
-      })()}
-
-      {panel?.screen === 'observation' && activeStation?.type === 'observation' && (
-        <ObservationFlow key={activeStation.id} station={activeStation} participant={participant} />
+      {toastStation && toast && (
+        <ProximityToast
+          station={toastStation}
+          distance={toast.distance}
+          onOpen={() => {
+            clearToast();
+            setPanToStationId(toastStation.id);
+            openPanel({ screen: toastStation.type, stationId: toastStation.id });
+          }}
+          onDismiss={clearToast}
+        />
       )}
-      {panel?.screen === 'rescue' && activeStation?.type === 'rescue' && (
-        <RescueFlow key={activeStation.id} station={activeStation} participant={participant} sites={activity.sites} />
-      )}
-      {panel?.screen === 'admin' && <AdminPanel />}
-
-      {loginOpen && <AdminLogin />}
 
       <MessageBar message={message} />
+
+      {panel?.screen === 'observation' && panelStation?.type === 'observation' && participant && (
+        <ObservationFlow
+          station={panelStation}
+          onClose={closePanel}
+          onComplete={async (answers, scoreDelta) => {
+            await dataLayer.submitObservation(participant, panelStation.id, answers, scoreDelta);
+            applyProgress({ stationId: panelStation.id, status: 'completed', scoreEarned: scoreDelta, answers, updatedAt: new Date().toISOString() }, scoreDelta);
+          }}
+        />
+      )}
+
+      {panel?.screen === 'rescue' && panelStation?.type === 'rescue' && participant && (
+        <RescueFlow
+          station={panelStation}
+          onClose={closePanel}
+          onComplete={async (payload, scoreDelta) => {
+            await dataLayer.submitRescueCompletion(participant, panelStation.id, payload, scoreDelta);
+            applyProgress({ stationId: panelStation.id, status: 'completed', scoreEarned: scoreDelta, ...payload, updatedAt: new Date().toISOString() }, scoreDelta);
+          }}
+        />
+      )}
+
+      {panel?.screen === 'admin' && lecturer !== undefined && (
+        <AdminPanel onClose={closePanel} />
+      )}
+
+      {loginOpen && (
+        <AdminLogin
+          onSuccess={(lec) => {
+            setLecturer(lec);
+            setLoginOpen(false);
+            openPanel({ screen: 'admin' });
+          }}
+          onCancel={() => setLoginOpen(false)}
+        />
+      )}
+
+      {phase === 'ready' && (
+        <button
+          onClick={handleLeave}
+          style={{ position: 'fixed', bottom: 8, left: 8, zIndex: 5, background: 'transparent', border: 'none', color: 'rgba(74,122,78,0.5)', fontSize: 9, cursor: 'pointer' }}
+        >
+          leave activity
+        </button>
+      )}
     </div>
   );
 }
-
-export default App;

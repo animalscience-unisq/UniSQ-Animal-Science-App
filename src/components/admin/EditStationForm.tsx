@@ -1,190 +1,181 @@
 import { useState } from 'react';
-import { dataLayer } from '../../lib/dataLayer';
-import { useSessionStore } from '../../stores/sessionStore';
-import { useUiStore } from '../../stores/uiStore';
-import type { ObservationStation, QuizQuestion, RescueStation, Severity, Station, TreatmentAction } from '../../types';
+import type { ObservationStation, RescueStation, Station } from '../../types';
 
-interface Props {
+interface EditStationFormProps {
   station: Station;
-  onBack: () => void;
+  onSave: (station: Station) => Promise<void>;
+  onDelete: (station: Station) => Promise<void>;
+  onCancel: () => void;
 }
 
-export default function EditStationForm({ station, onBack }: Props) {
-  const updateStations = useSessionStore((s) => s.updateStations);
-  const showMessage = useUiStore((s) => s.showMessage);
-  const [draft, setDraft] = useState<Station>(structuredClone(station));
+// Generic JSON-ish editor for the parts of a station that vary by type
+// (fields/behaviourTags for observations, quiz/treatments for rescues).
+// Lecturers comfortable editing a worksheet can edit these as plain
+// text; the shape is validated with JSON.parse before saving.
+export default function EditStationForm({ station, onSave, onDelete, onCancel }: EditStationFormProps) {
+  const [lat, setLat] = useState(String(station.lat));
+  const [lng, setLng] = useState(String(station.lng));
+  const [zone, setZone] = useState(station.zone);
+  const [emoji, setEmoji] = useState(station.emoji);
+  const [jsonError, setJsonError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const isObs = draft.type === 'observation';
+  const [obsTitle, setObsTitle] = useState(station.type === 'observation' ? station.title : '');
+  const [obsDescription, setObsDescription] = useState(station.type === 'observation' ? station.description : '');
+  const [obsTagsText, setObsTagsText] = useState(station.type === 'observation' ? station.behaviourTags.join(', ') : '');
+  const [obsFieldsJson, setObsFieldsJson] = useState(station.type === 'observation' ? JSON.stringify(station.fields, null, 2) : '');
+  const [obsUnlock, setObsUnlock] = useState(station.type === 'observation' ? station.unlockMessage : '');
+  const [obsColour, setObsColour] = useState(station.type === 'observation' ? station.colour : '#0ea5e9');
+  const [obsActivityCode, setObsActivityCode] = useState(station.type === 'observation' ? station.activityCode : '');
+  const [obsActivityLabel, setObsActivityLabel] = useState(station.type === 'observation' ? station.activityLabel : '');
+  const [obsVideoId, setObsVideoId] = useState(station.type === 'observation' ? (station.videoId ?? '') : '');
 
-  async function save() {
-    setSaving(true);
+  const [resAnimal, setResAnimal] = useState(station.type === 'rescue' ? station.animal : '');
+  const [resDescription, setResDescription] = useState(station.type === 'rescue' ? station.description : '');
+  const [resLocation, setResLocation] = useState(station.type === 'rescue' ? station.locationLabel : '');
+  const [resQuizJson, setResQuizJson] = useState(station.type === 'rescue' ? JSON.stringify(station.quiz, null, 2) : '');
+  const [resTreatmentsJson, setResTreatmentsJson] = useState(station.type === 'rescue' ? JSON.stringify(station.treatments, null, 2) : '');
+  const [resFieldNotes, setResFieldNotes] = useState(station.type === 'rescue' ? station.fieldNotes : '');
+  const [resConservation, setResConservation] = useState(station.type === 'rescue' ? station.conservationStatus : '');
+  const [resReferral, setResReferral] = useState(station.type === 'rescue' ? station.referral : '');
+  const [resVideoId, setResVideoId] = useState(station.type === 'rescue' ? (station.videoId ?? '') : '');
+
+  const latNum = Number(lat);
+  const lngNum = Number(lng);
+  const coordsValid = !Number.isNaN(latNum) && !Number.isNaN(lngNum);
+
+  const save = async () => {
+    setJsonError(null);
     try {
-      await dataLayer.updateStation(draft);
-      updateStations((stations) => stations.map((s) => (s.id === draft.id ? draft : s)));
-      showMessage(`${isObs ? (draft as ObservationStation).title : (draft as RescueStation).animal} saved!`);
-      onBack();
+      let updated: Station;
+      if (station.type === 'observation') {
+        const fields = JSON.parse(obsFieldsJson || '[]');
+        const base: ObservationStation = {
+          ...station,
+          lat: latNum, lng: lngNum, zone, emoji,
+          title: obsTitle, description: obsDescription, unlockMessage: obsUnlock,
+          colour: obsColour, activityCode: obsActivityCode, activityLabel: obsActivityLabel,
+          videoId: obsVideoId.trim() || undefined,
+          behaviourTags: obsTagsText.split(',').map((t) => t.trim()).filter(Boolean),
+          fields,
+        };
+        updated = base;
+      } else {
+        const quiz = JSON.parse(resQuizJson || '[]');
+        const treatments = JSON.parse(resTreatmentsJson || '[]');
+        const base: RescueStation = {
+          ...station,
+          lat: latNum, lng: lngNum, zone, emoji,
+          animal: resAnimal, description: resDescription, locationLabel: resLocation,
+          fieldNotes: resFieldNotes, conservationStatus: resConservation, referral: resReferral,
+          videoId: resVideoId.trim() || undefined,
+          quiz, treatments,
+        };
+        updated = base;
+      }
+      setSaving(true);
+      await onSave(updated);
     } catch (e) {
-      showMessage(e instanceof Error ? e.message : 'Could not save changes.');
+      setJsonError(e instanceof Error ? `Invalid JSON: ${e.message}` : 'Invalid JSON in one of the fields above.');
     } finally {
       setSaving(false);
     }
-  }
-
-  async function remove() {
-    if (!confirm('Delete this station? This cannot be undone.')) return;
-    try {
-      await dataLayer.deleteStation(draft.id);
-      updateStations((stations) => stations.filter((s) => s.id !== draft.id));
-      showMessage('Station deleted');
-      onBack();
-    } catch (e) {
-      showMessage(e instanceof Error ? e.message : 'Could not delete.');
-    }
-  }
+  };
 
   return (
-    <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-        <button className="adm-btn" style={{ width: 'auto', padding: '6px 12px', margin: 0 }} onClick={onBack}>← Back</button>
-        <div style={{ fontSize: 14, fontWeight: 'bold', color: '#f0fdf4' }}>{draft.emoji} {isObs ? (draft as ObservationStation).title : (draft as RescueStation).animal}</div>
+    <div className="acard">
+      <div className="flabel">{station.type === 'observation' ? '👁 Observation station' : '🚨 Rescue station'}</div>
+
+      <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ flex: 1 }}>
+          <label className="flabel">Latitude</label>
+          <input className="finput" value={lat} onChange={(e) => setLat(e.target.value)} />
+        </div>
+        <div style={{ flex: 1 }}>
+          <label className="flabel">Longitude</label>
+          <input className="finput" value={lng} onChange={(e) => setLng(e.target.value)} />
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ flex: 1 }}>
+          <label className="flabel">Zone label</label>
+          <input className="finput" value={zone} onChange={(e) => setZone(e.target.value)} />
+        </div>
+        <div style={{ width: 80 }}>
+          <label className="flabel">Emoji</label>
+          <input className="finput" value={emoji} onChange={(e) => setEmoji(e.target.value)} />
+        </div>
       </div>
 
-      <label className="flabel">{isObs ? 'STATION TITLE' : 'ANIMAL NAME'}</label>
-      <input
-        className="finput"
-        value={isObs ? (draft as ObservationStation).title : (draft as RescueStation).animal}
-        onChange={(e) => setDraft((d) => (d.type === 'observation' ? { ...d, title: e.target.value } : { ...d, animal: e.target.value }))}
-      />
-
-      <label className="flabel">YOUTUBE VIDEO ID</label>
-      <input className="finput" placeholder="e.g. dQw4w9WgXcQ" value={draft.videoId ?? ''} onChange={(e) => setDraft((d) => ({ ...d, videoId: e.target.value.trim() }))} />
-      <div style={{ fontSize: 10, color: '#4a7a4e', margin: '-8px 0 8px' }}>The part after ?v= in the YouTube URL</div>
-      {draft.videoId && (
-        <div className="yt">
-          <iframe src={`https://www.youtube.com/embed/${draft.videoId}?rel=0&modestbranding=1`} allowFullScreen />
-        </div>
-      )}
-
-      <label className="flabel">DESCRIPTION</label>
-      <textarea className="finput" rows={3} value={draft.description} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} />
-
-      {isObs ? (
-        <ObservationFields draft={draft as ObservationStation} setDraft={setDraft as any} />
+      {station.type === 'observation' ? (
+        <>
+          <label className="flabel">Title</label>
+          <input className="finput" value={obsTitle} onChange={(e) => setObsTitle(e.target.value)} />
+          <label className="flabel">Description</label>
+          <textarea className="finput" rows={3} value={obsDescription} onChange={(e) => setObsDescription(e.target.value)} />
+          <label className="flabel">Behaviour tags (comma-separated)</label>
+          <input className="finput" value={obsTagsText} onChange={(e) => setObsTagsText(e.target.value)} />
+          <label className="flabel">Unlock message</label>
+          <input className="finput" value={obsUnlock} onChange={(e) => setObsUnlock(e.target.value)} />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ flex: 1 }}>
+              <label className="flabel">Activity code</label>
+              <input className="finput" value={obsActivityCode} onChange={(e) => setObsActivityCode(e.target.value)} placeholder="e.g. B2" />
+            </div>
+            <div style={{ flex: 2 }}>
+              <label className="flabel">Activity label</label>
+              <input className="finput" value={obsActivityLabel} onChange={(e) => setObsActivityLabel(e.target.value)} placeholder="e.g. Scan Sampling" />
+            </div>
+            <div style={{ width: 70 }}>
+              <label className="flabel">Colour</label>
+              <input className="finput" type="color" value={obsColour} onChange={(e) => setObsColour(e.target.value)} style={{ padding: 4, height: 40 }} />
+            </div>
+          </div>
+          <label className="flabel">Briefing video — YouTube ID (optional)</label>
+          <input className="finput" value={obsVideoId} onChange={(e) => setObsVideoId(e.target.value)} placeholder="e.g. nDk_jKI4FNo (from youtube.com/watch?v=...)" />
+          <label className="flabel">Fields (JSON)</label>
+          <textarea className="finput" rows={8} style={{ fontFamily: 'monospace', fontSize: 11 }} value={obsFieldsJson} onChange={(e) => setObsFieldsJson(e.target.value)} />
+        </>
       ) : (
-        <RescueFields draft={draft as RescueStation} setDraft={setDraft as any} />
+        <>
+          <label className="flabel">Animal</label>
+          <input className="finput" value={resAnimal} onChange={(e) => setResAnimal(e.target.value)} />
+          <label className="flabel">Location label</label>
+          <input className="finput" value={resLocation} onChange={(e) => setResLocation(e.target.value)} />
+          <label className="flabel">Description</label>
+          <textarea className="finput" rows={3} value={resDescription} onChange={(e) => setResDescription(e.target.value)} />
+          <label className="flabel">Field notes (shown to students)</label>
+          <textarea className="finput" rows={3} value={resFieldNotes} onChange={(e) => setResFieldNotes(e.target.value)} />
+          <label className="flabel">Conservation status</label>
+          <input className="finput" value={resConservation} onChange={(e) => setResConservation(e.target.value)} />
+          <label className="flabel">Referral contact</label>
+          <input className="finput" value={resReferral} onChange={(e) => setResReferral(e.target.value)} placeholder="e.g. West Toowoomba Vet · (07) 4636 2027" />
+          <label className="flabel">Briefing video — YouTube ID (optional)</label>
+          <input className="finput" value={resVideoId} onChange={(e) => setResVideoId(e.target.value)} placeholder="e.g. j4luE_VBVeE (from youtube.com/watch?v=...)" />
+          <label className="flabel">Quiz (JSON)</label>
+          <textarea className="finput" rows={8} style={{ fontFamily: 'monospace', fontSize: 11 }} value={resQuizJson} onChange={(e) => setResQuizJson(e.target.value)} />
+          <label className="flabel">Treatments (JSON)</label>
+          <textarea className="finput" rows={6} style={{ fontFamily: 'monospace', fontSize: 11 }} value={resTreatmentsJson} onChange={(e) => setResTreatmentsJson(e.target.value)} />
+        </>
       )}
 
-      <div style={{ height: 1, background: '#1a1a3a', margin: '14px 0' }} />
-      <button className="btn-p" style={{ textAlign: 'center' }} disabled={saving} onClick={save}>{saving ? 'Saving…' : '✅ Save Changes'}</button>
-      {draft.custom && (
-        <button className="adm-btn" style={{ borderColor: '#ef444444', color: '#fca5a5', marginTop: 6 }} onClick={remove}>Delete This Station</button>
+      {jsonError && <div style={{ color: '#ef4444', fontSize: 12, marginBottom: 10 }}>{jsonError}</div>}
+
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className="adm-btn" style={{ flex: 1, textAlign: 'center', borderColor: '#7c3aed', color: '#c084fc' }} disabled={!coordsValid || saving} onClick={save}>
+          {saving ? 'Saving…' : '💾 Save changes'}
+        </button>
+        <button className="adm-btn" style={{ flex: 1, textAlign: 'center' }} onClick={onCancel}>Cancel</button>
+      </div>
+      {!confirmDelete ? (
+        <button className="adm-btn" style={{ marginTop: 10, borderColor: '#7c2d12', color: '#fca5a5' }} onClick={() => setConfirmDelete(true)}>🗑 Delete station</button>
+      ) : (
+        <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
+          <button className="adm-btn" style={{ flex: 1, textAlign: 'center', borderColor: '#ea580c', color: '#fed7aa' }} onClick={() => onDelete(station)}>Confirm delete</button>
+          <button className="adm-btn" style={{ flex: 1, textAlign: 'center' }} onClick={() => setConfirmDelete(false)}>Keep it</button>
+        </div>
       )}
-    </>
-  );
-}
-
-function ObservationFields({ draft, setDraft }: { draft: ObservationStation; setDraft: (fn: (d: ObservationStation) => ObservationStation) => void }) {
-  return (
-    <>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-        <div style={{ flex: 1 }}>
-          <label className="flabel">WORKSHEET CODE</label>
-          <input className="finput" style={{ marginBottom: 0 }} value={draft.activityCode} onChange={(e) => setDraft((d) => ({ ...d, activityCode: e.target.value }))} />
-        </div>
-        <div style={{ flex: 1 }}>
-          <label className="flabel">ACTIVITY LABEL</label>
-          <input className="finput" style={{ marginBottom: 0 }} value={draft.activityLabel} onChange={(e) => setDraft((d) => ({ ...d, activityLabel: e.target.value }))} />
-        </div>
-      </div>
-      <label className="flabel">BEHAVIOUR TAGS (one per line)</label>
-      <textarea
-        className="finput"
-        rows={4}
-        value={draft.behaviourTags.join('\n')}
-        onChange={(e) => setDraft((d) => ({ ...d, behaviourTags: e.target.value.split('\n').map((s) => s.trim()).filter(Boolean) }))}
-      />
-    </>
-  );
-}
-
-function RescueFields({ draft, setDraft }: { draft: RescueStation; setDraft: (fn: (d: RescueStation) => RescueStation) => void }) {
-  function updateQuiz(qi: number, patch: Partial<QuizQuestion>) {
-    setDraft((d) => ({ ...d, quiz: d.quiz.map((q, i) => (i === qi ? { ...q, ...patch } : q)) }));
-  }
-  function updateOpt(qi: number, oi: number, val: string) {
-    setDraft((d) => ({ ...d, quiz: d.quiz.map((q, i) => (i === qi ? { ...q, opts: q.opts.map((o, j) => (j === oi ? val : o)) } : q)) }));
-  }
-  function addQuiz() {
-    setDraft((d) => ({ ...d, quiz: [...d.quiz, { q: '', opts: ['', '', '', ''], ans: 0, expl: '' }] }));
-  }
-  function updateTreat(ti: number, patch: Partial<TreatmentAction>) {
-    setDraft((d) => ({ ...d, treatments: d.treatments.map((t, i) => (i === ti ? { ...t, ...patch } : t)) }));
-  }
-  function addTreat() {
-    setDraft((d) => ({ ...d, treatments: [...d.treatments, { label: '', ok: true }] }));
-  }
-  function removeTreat(ti: number) {
-    setDraft((d) => ({ ...d, treatments: d.treatments.filter((_, i) => i !== ti) }));
-  }
-
-  return (
-    <>
-      <label className="flabel">SEVERITY</label>
-      <select className="finput" value={draft.severity} onChange={(e) => setDraft((d) => ({ ...d, severity: e.target.value as Severity }))}>
-        {(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as Severity[]).map((s) => <option key={s} value={s}>{s}</option>)}
-      </select>
-      <label className="flabel">FIELD NOTES</label>
-      <textarea className="finput" rows={3} value={draft.fieldNotes} onChange={(e) => setDraft((d) => ({ ...d, fieldNotes: e.target.value }))} />
-      <label className="flabel">REFERRAL</label>
-      <input className="finput" value={draft.referral} onChange={(e) => setDraft((d) => ({ ...d, referral: e.target.value }))} />
-
-      <div style={{ borderTop: '1px solid #1a1a3a', paddingTop: 12, marginTop: 4 }}>
-        <div style={{ fontSize: 10, letterSpacing: 2, color: '#a855f7', marginBottom: 10 }}>QUIZ QUESTIONS</div>
-        {draft.quiz.map((q, qi) => (
-          <div key={qi} style={{ background: '#0a0a16', border: '1px solid #2a1a4a', borderRadius: 10, padding: 12, marginBottom: 10 }}>
-            <div style={{ fontSize: 10, color: '#a855f7', marginBottom: 6, fontWeight: 'bold' }}>Q{qi + 1}</div>
-            <label style={{ fontSize: 10, color: '#6a4a9a', display: 'block', marginBottom: 3 }}>Question text</label>
-            <textarea className="finput" rows={2} value={q.q} onChange={(e) => updateQuiz(qi, { q: e.target.value })} />
-            <label style={{ fontSize: 10, color: '#6a4a9a', display: 'block', margin: '6px 0 3px' }}>Options — tap the letter to mark correct</label>
-            {q.opts.map((opt, oi) => (
-              <div key={oi} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>
-                <button
-                  onClick={() => updateQuiz(qi, { ans: oi })}
-                  style={{
-                    flexShrink: 0, width: 28, height: 28, borderRadius: 6, cursor: 'pointer', fontSize: 12,
-                    background: q.ans === oi ? '#14532d' : '#0d0d1a', border: `1px solid ${q.ans === oi ? '#22c55e' : '#2a2a4a'}`,
-                    color: q.ans === oi ? '#86efac' : '#4a4a6a',
-                  }}
-                >
-                  {q.ans === oi ? '✓' : String.fromCharCode(65 + oi)}
-                </button>
-                <input className="finput" style={{ flex: 1, marginBottom: 0 }} value={opt} onChange={(e) => updateOpt(qi, oi, e.target.value)} />
-              </div>
-            ))}
-            <label style={{ fontSize: 10, color: '#6a4a9a', display: 'block', margin: '6px 0 3px' }}>Explanation</label>
-            <textarea className="finput" rows={2} value={q.expl} onChange={(e) => updateQuiz(qi, { expl: e.target.value })} />
-          </div>
-        ))}
-        <button className="adm-btn" style={{ marginBottom: 12 }} onClick={addQuiz}>+ Add Question</button>
-      </div>
-
-      <div style={{ borderTop: '1px solid #1a1a3a', paddingTop: 12, marginTop: 4 }}>
-        <div style={{ fontSize: 10, letterSpacing: 2, color: '#f97316', marginBottom: 10 }}>TREATMENT ACTIONS</div>
-        {draft.treatments.map((t, ti) => (
-          <div key={ti} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
-            <button
-              onClick={() => updateTreat(ti, { ok: !t.ok })}
-              style={{ flexShrink: 0, width: 32, height: 32, borderRadius: 8, cursor: 'pointer', fontSize: 14, background: t.ok ? '#14532d' : '#450a0a', border: `1px solid ${t.ok ? '#22c55e' : '#ef4444'}`, color: t.ok ? '#86efac' : '#fca5a5' }}
-            >
-              {t.ok ? '✓' : '✗'}
-            </button>
-            <input className="finput" style={{ flex: 1, marginBottom: 0 }} value={t.label} onChange={(e) => updateTreat(ti, { label: e.target.value })} />
-            <button onClick={() => removeTreat(ti)} style={{ background: 'transparent', border: 'none', color: '#ef444488', fontSize: 18, cursor: 'pointer', flexShrink: 0 }}>×</button>
-          </div>
-        ))}
-        <button className="adm-btn" onClick={addTreat}>+ Add Treatment Action</button>
-      </div>
-    </>
+    </div>
   );
 }

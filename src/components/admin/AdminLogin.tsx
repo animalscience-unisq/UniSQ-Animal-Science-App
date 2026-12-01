@@ -1,81 +1,63 @@
 import { useState } from 'react';
 import { dataLayer } from '../../lib/dataLayer';
+import { usernameToEmail } from '../../lib/lecturerAuth';
 import { BACKEND_ENABLED } from '../../lib/supabase';
-import { useSessionStore } from '../../stores/sessionStore';
-import { useUiStore } from '../../stores/uiStore';
+import type { LecturerProfile } from '../../types';
 
-export default function AdminLogin() {
-  const setLoginOpen = useUiStore((s) => s.setLoginOpen);
-  const openPanel = useUiStore((s) => s.openPanel);
-  const setLecturer = useSessionStore((s) => s.setLecturer);
-  const setPreviewAdmin = useSessionStore((s) => s.setPreviewAdmin);
+interface AdminLoginProps {
+  onSuccess: (lecturer: LecturerProfile | null) => void;
+  onCancel: () => void;
+}
 
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
-  const [email, setEmail] = useState('');
+// Sign-in only — there is deliberately no public "create account" path
+// here. A signed-in lecturer provisions every other lecturer's
+// username/password from the admin panel's Lecturers tab instead, so
+// this screen can't be used by a stranger to grant themselves access.
+export default function AdminLogin({ onSuccess, onCancel }: AdminLoginProps) {
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  function close() {
-    setLoginOpen(false);
-    setError(null);
-  }
-
-  async function submit() {
+  const submit = async () => {
     setBusy(true);
     setError(null);
     try {
-      const lecturer = mode === 'signin'
-        ? await dataLayer.lecturerSignIn(email.trim(), password)
-        : await dataLayer.lecturerSignUp(email.trim(), password, name.trim() || email.trim());
-      setLecturer(lecturer);
-      setLoginOpen(false);
-      openPanel({ screen: 'admin' });
+      const lecturer = await dataLayer.lecturerSignIn(usernameToEmail(username), password);
+      onSuccess(lecturer);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong.');
+      setError(e instanceof Error ? e.message : 'Something went wrong — check your username and password and try again.');
     } finally {
       setBusy(false);
     }
-  }
-
-  function continuePreview() {
-    setPreviewAdmin(true);
-    setLoginOpen(false);
-    openPanel({ screen: 'admin' });
-  }
+  };
 
   return (
-    <div className="center-scrim">
-      <div style={{ fontSize: 32, marginBottom: 10 }}>🔒</div>
-      <div style={{ fontSize: 10, letterSpacing: 4, color: '#f59e0b', textTransform: 'uppercase', marginBottom: 6 }}>Lecturer Access</div>
-      <div style={{ fontSize: 20, fontWeight: 'bold', color: '#f0fdf4', marginBottom: 20 }}>Admin Panel</div>
+    <div className="center-scrim" style={{ display: 'flex' }}>
+      <div style={{ fontSize: 40, marginBottom: 8 }}>🔒</div>
+      <div style={{ fontSize: 10, letterSpacing: 4, color: '#c084fc', textTransform: 'uppercase', marginBottom: 6 }}>Lecturer</div>
+      <div style={{ fontSize: 22, fontWeight: 'bold', color: '#f0fdf4', marginBottom: 20 }}>Sign in</div>
 
-      {!BACKEND_ENABLED ? (
-        <>
-          <div style={{ fontSize: 12, color: '#6b9e70', maxWidth: 300, textAlign: 'center', lineHeight: 1.6, marginBottom: 18 }}>
-            No backend is connected, so lecturer accounts aren't available yet. You can still explore the admin panel —
-            changes just won't be saved. See the README to connect Supabase.
-          </div>
-          <button className="btn-p" style={{ maxWidth: 300, textAlign: 'center' }} onClick={continuePreview}>Continue in Preview Mode</button>
-        </>
-      ) : (
-        <>
-          {mode === 'signup' && (
-            <input className="text-input" placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} />
-          )}
-          <input className="text-input" type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <input className="text-input" type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          {error && <div style={{ color: '#ef4444', fontSize: 12, marginBottom: 8 }}>{error}</div>}
-          <button className="btn-p" style={{ maxWidth: 300, textAlign: 'center' }} disabled={busy} onClick={submit}>
-            {busy ? 'Please wait…' : mode === 'signin' ? 'Sign In' : 'Create Lecturer Account'}
-          </button>
-          <button className="btn-g" style={{ maxWidth: 300, textAlign: 'center' }} onClick={() => setMode(mode === 'signin' ? 'signup' : 'signin')}>
-            {mode === 'signin' ? "Don't have an account? Sign up" : 'Already have an account? Sign in'}
-          </button>
-        </>
+      <input className="text-input" placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} autoCapitalize="none" autoCorrect="off" />
+      <input className="text-input" placeholder="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+
+      {error && <div style={{ color: '#ef4444', fontSize: 12, marginBottom: 8, maxWidth: 300, textAlign: 'center' }}>{error}</div>}
+
+      <button className="btn-p" style={{ maxWidth: 300, textAlign: 'center', opacity: BACKEND_ENABLED ? 1 : 0.5 }} disabled={!BACKEND_ENABLED || busy || !username || !password} onClick={submit}>
+        {busy ? 'Please wait…' : 'Sign in →'}
+      </button>
+
+      {!BACKEND_ENABLED && (
+        <button className="btn-g" style={{ maxWidth: 300, textAlign: 'center', borderColor: '#7c3aed', color: '#c084fc' }} onClick={() => onSuccess(null)}>
+          Continue in Preview Mode
+        </button>
       )}
-      <button className="btn-g" style={{ maxWidth: 300, textAlign: 'center', marginTop: 6 }} onClick={close}>← Back</button>
+
+      <div style={{ fontSize: 11, color: '#4a7a4e', textAlign: 'center', maxWidth: 300, marginTop: 4, marginBottom: 4 }}>
+        No account? Ask another lecturer to create one for you from their admin panel's Lecturers tab.
+      </div>
+
+      <button className="btn-g" style={{ maxWidth: 300, textAlign: 'center', marginTop: 4 }} onClick={onCancel}>Cancel</button>
     </div>
   );
 }

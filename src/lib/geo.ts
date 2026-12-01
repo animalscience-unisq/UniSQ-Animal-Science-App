@@ -26,3 +26,15 @@ export function genId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 9);
   return `${prefix}_${Date.now().toString(36)}${rand}`;
 }
+
+// A short, memorable code for students to type in on the join screen —
+// deliberately excludes visually-ambiguous characters (0/O, 1/I/L).
+const JOIN_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+export function randomJoinCode(length = 6): string {
+  let code = '';
+  for (let i = 0; i < length; i++) {
+    code += JOIN_CODE_ALPHABET[Math.floor(Math.random() * JOIN_CODE_ALPHABET.length)];
+  }
+  return code;
+}

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ActivityBundle } from '../lib/dataLayer';
-import type { LecturerProfile, Participant } from '../types';
+import type { ActivitySet, LecturerProfile, Participant } from '../types';
 
 interface SessionState {
   activity: ActivityBundle | null;
@@ -8,6 +8,7 @@ interface SessionState {
   lecturer: LecturerProfile | null;
   previewAdmin: boolean;
   setActivity: (bundle: ActivityBundle) => void;
+  updateSet: (set_: ActivitySet) => void;
   updateStations: (updater: (stations: ActivityBundle['stations']) => ActivityBundle['stations']) => void;
   updateSites: (updater: (sites: ActivityBundle['sites']) => ActivityBundle['sites']) => void;
   setParticipant: (participant: Participant | null) => void;
@@ -22,6 +23,7 @@ export const useSessionStore = create<SessionState>((set) => ({
   lecturer: null,
   previewAdmin: false,
   setActivity: (bundle) => set({ activity: bundle }),
+  updateSet: (set_) => set((s) => (s.activity ? { activity: { ...s.activity, set: set_ } } : s)),
   updateStations: (updater) =>
     set((s) => (s.activity ? { activity: { ...s.activity, stations: updater(s.activity.stations) } } : s)),
   updateSites: (updater) =>

@@ -5,8 +5,8 @@ import type { ActivitySet, ObservationStation, RescueStation, Site, Station } fr
 // WildWatch field activity (Ju Raku En Japanese Garden + UniSQ
 // Toowoomba Campus). This is what the app runs on out of the box
 // with zero configuration, and it's also the exact dataset the
-// Supabase seed migration (supabase/migrations/0002_seed.sql)
-// loads for a fresh real deployment.
+// "Import demo content" admin action loads into a real Supabase
+// activity set.
 // ============================================================
 
 export const DEMO_ACTIVITY_SET: ActivitySet = {

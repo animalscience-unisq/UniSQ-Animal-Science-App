@@ -1,144 +1,319 @@
 import { useEffect, useState } from 'react';
 import { dataLayer } from '../../lib/dataLayer';
 import { BACKEND_ENABLED } from '../../lib/supabase';
-import { SEVERITY_COLORS } from '../../lib/stationHelpers';
-import { useActivityStore } from '../../stores/activityStore';
 import { useSessionStore } from '../../stores/sessionStore';
+import { useActivityStore } from '../../stores/activityStore';
 import { useUiStore } from '../../stores/uiStore';
 import EditTab from './EditTab';
 import AddStationForm from './AddStationForm';
 import BoundsEditor from './BoundsEditor';
-import type { RescueStation } from '../../types';
+import BrandingTab from './BrandingTab';
+import LecturersTab from './LecturersTab';
+import { fetchBranding, type BrandingInfo } from '../../lib/branding';
+import { randomJoinCode } from '../../lib/geo';
+import type { ActivitySet, Site, Station } from '../../types';
 
-type Tab = 'overview' | 'stations' | 'rescues' | 'drag' | 'edit' | 'add' | 'bounds';
+type Tab = 'overview' | 'stations' | 'rescues' | 'drag' | 'edit' | 'add' | 'bounds' | 'branding' | 'lecturers';
 
 const TABS: { id: Tab; label: string }[] = [
-  { id: 'overview', label: '📊 Overview' },
-  { id: 'stations', label: '👁 Stations' },
-  { id: 'rescues', label: '🚨 Rescues' },
-  { id: 'drag', label: '✋ Drag' },
-  { id: 'edit', label: '✏ Edit' },
-  { id: 'add', label: '➕ Add' },
-  { id: 'bounds', label: '🗺 Bounds' },
+  { id: 'overview', label: 'Overview' },
+  { id: 'stations', label: 'Behaviour' },
+  { id: 'rescues', label: 'Rescue' },
+  { id: 'drag', label: 'Drag' },
+  { id: 'edit', label: 'Edit' },
+  { id: 'add', label: 'Add' },
+  { id: 'bounds', label: 'Bounds' },
+  { id: 'branding', label: 'Icon' },
+  { id: 'lecturers', label: 'Lecturers' },
 ];
 
-export default function AdminPanel() {
+const DEMO_SET_ID = 'demo-wildwatch';
+
+interface OverviewStats {
+  participantCount: number;
+  submissionCount: number;
+  completedByStation: Record<string, number>;
+  leaderboard: { displayName: string; score: number }[];
+}
+
+export default function AdminPanel({ onClose }: { onClose: () => void }) {
+  const [tab, setTab] = useState<Tab>('overview');
   const activity = useSessionStore((s) => s.activity);
   const lecturer = useSessionStore((s) => s.lecturer);
-  const previewAdmin = useSessionStore((s) => s.previewAdmin);
-  const setLecturer = useSessionStore((s) => s.setLecturer);
-  const setPreviewAdmin = useSessionStore((s) => s.setPreviewAdmin);
+  const setActivity = useSessionStore((s) => s.setActivity);
+  const updateSet = useSessionStore((s) => s.updateSet);
+  const updateStations = useSessionStore((s) => s.updateStations);
+  const updateSites = useSessionStore((s) => s.updateSites);
   const dragMode = useActivityStore((s) => s.dragMode);
   const setDragMode = useActivityStore((s) => s.setDragMode);
-  const progress = useActivityStore((s) => s.progress);
-  const score = useActivityStore((s) => s.score);
-  const closePanel = useUiStore((s) => s.closePanel);
+  const positionOverrides = useActivityStore((s) => s.positionOverrides);
   const showMessage = useUiStore((s) => s.showMessage);
 
-  const [tab, setTab] = useState<Tab>('overview');
-  const [overview, setOverview] = useState<Awaited<ReturnType<typeof dataLayer.fetchActivityOverview>> | null>(null);
+  const [stats, setStats] = useState<OverviewStats | null>(null);
+  const [mySets, setMySets] = useState<ActivitySet[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [creatingBlank, setCreatingBlank] = useState(false);
+  const [branding, setBranding] = useState<BrandingInfo | null>(null);
+
+  const [settingsName, setSettingsName] = useState(activity?.set.name ?? '');
+  const [settingsCode, setSettingsCode] = useState(activity?.set.joinCode ?? '');
+  const [settingsProximity, setSettingsProximity] = useState(String(activity?.set.proximityMetres ?? 40));
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+
+  const isDemoSet = activity?.set.id === DEMO_SET_ID;
 
   useEffect(() => {
-    if (tab === 'overview' && BACKEND_ENABLED && activity) {
-      dataLayer.fetchActivityOverview(activity.set.id).then(setOverview).catch(() => setOverview(null));
-    }
-  }, [tab, activity]);
+    setSettingsName(activity?.set.name ?? '');
+    setSettingsCode(activity?.set.joinCode ?? '');
+    setSettingsProximity(String(activity?.set.proximityMetres ?? 40));
+  }, [activity?.set.id, activity?.set.name, activity?.set.joinCode, activity?.set.proximityMetres]);
+
+  useEffect(() => {
+    if (!BACKEND_ENABLED || !activity || isDemoSet) return;
+    dataLayer.fetchActivityOverview(activity.set.id).then(setStats).catch(() => setStats(null));
+  }, [activity?.set.id, isDemoSet, activity]);
+
+  useEffect(() => {
+    if (!BACKEND_ENABLED || !lecturer) return;
+    dataLayer.listMyActivitySets(lecturer.id).then(setMySets).catch(() => setMySets([]));
+  }, [lecturer]);
+
+  useEffect(() => {
+    if (!BACKEND_ENABLED) return;
+    fetchBranding().then(setBranding).catch(() => setBranding(null));
+  }, []);
 
   if (!activity) return null;
-  const stations = activity.stations;
-  const obsStations = stations.filter((s) => s.type === 'observation');
-  const resStations = stations.filter((s) => s.type === 'rescue') as RescueStation[];
+  const observations = activity.stations.filter((s): s is Extract<Station, { type: 'observation' }> => s.type === 'observation');
+  const rescues = activity.stations.filter((s): s is Extract<Station, { type: 'rescue' }> => s.type === 'rescue');
 
-  function exit() {
+  // ---- Fix: this now does a real import instead of just showing a
+  // message. It clones the bundled demo content into a brand-new
+  // activity_sets row owned by the signed-in lecturer, with its own
+  // fresh join code, then switches the session straight onto it. ----
+  const handleImportDemo = async () => {
+    if (!lecturer) {
+      showMessage('Sign in as a lecturer to import the demo content.');
+      return;
+    }
+    setImporting(true);
+    try {
+      const bundle = await dataLayer.importDemoContent(lecturer.id);
+      setActivity(bundle);
+      setMySets((prev) => [bundle.set, ...prev]);
+      setTab('overview');
+      showMessage(`Created "${bundle.set.name}" — join code ${bundle.set.joinCode}`);
+    } catch (e) {
+      showMessage(e instanceof Error ? e.message : 'Could not import the demo content.');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  // Starts a brand new, empty activity set (no demo stations to delete
+  // first) so a lecturer building an activity for a different site
+  // isn't stuck editing down from WildWatch's bundled content.
+  const handleCreateBlank = async () => {
+    if (!lecturer) {
+      showMessage('Sign in as a lecturer to create a new activity set.');
+      return;
+    }
+    setCreatingBlank(true);
+    try {
+      const created = await dataLayer.createActivitySet(lecturer.id, {
+        name: 'New activity',
+        description: '',
+        joinCode: randomJoinCode(),
+        centre: activity.set.centre,
+        defaultZoom: activity.set.defaultZoom,
+        proximityMetres: 40,
+        isActive: true,
+      });
+      const bundle = { set: created, sites: [], stations: [] };
+      setActivity(bundle);
+      setMySets((prev) => [created, ...prev]);
+      setTab('overview');
+      showMessage(`Created "${created.name}" — join code ${created.joinCode}. Use Add and Bounds to build it out.`);
+    } catch (e) {
+      showMessage(e instanceof Error ? e.message : 'Could not create a new activity set.');
+    } finally {
+      setCreatingBlank(false);
+    }
+  };
+
+  const handleSwitchSet = async (setId: string) => {
+    const bundle = await dataLayer.loadActivity(setId);
+    if (bundle) {
+      setActivity(bundle);
+      showMessage(`Switched to "${bundle.set.name}"`);
+    }
+  };
+
+  const handleSaveSettings = async () => {
+    setSettingsError(null);
+    const code = settingsCode.trim().toUpperCase();
+    const proximity = Number(settingsProximity);
+    if (!code) { setSettingsError('Join code cannot be empty.'); return; }
+    if (Number.isNaN(proximity) || proximity <= 0) { setSettingsError('Proximity must be a positive number.'); return; }
+    setSavingSettings(true);
+    try {
+      const updated = await dataLayer.updateActivitySet(activity.set.id, {
+        name: settingsName.trim() || activity.set.name,
+        joinCode: code,
+        proximityMetres: proximity,
+      });
+      updateSet(updated);
+      setMySets((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      showMessage('Activity settings saved.');
+    } catch (e) {
+      setSettingsError(e instanceof Error ? e.message : 'Could not save — that join code may already be in use.');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleSaveStation = async (station: Station) => {
+    await dataLayer.updateStation(station);
+    updateStations((stations) => stations.map((s) => (s.id === station.id ? station : s)));
+    showMessage('Station updated.');
+  };
+
+  const handleDeleteStation = async (station: Station) => {
+    await dataLayer.deleteStation(station.id);
+    updateStations((stations) => stations.filter((s) => s.id !== station.id));
+    showMessage('Station deleted.');
+  };
+
+  const handleCreateStation = async (input: Omit<Station, 'id' | 'activitySetId'>) => {
+    const created = await dataLayer.createStation(activity.set.id, input);
+    updateStations((stations) => [...stations, created]);
+    showMessage('Station added — find it on the map.');
+  };
+
+  const handleSaveSite = async (site: Site) => {
+    await dataLayer.updateSite(site);
+    updateSites((sites) => sites.map((s) => (s.id === site.id ? site : s)));
+    showMessage('Site bounds saved.');
+  };
+
+  const commitDragPositions = async () => {
+    const entries = Object.entries(positionOverrides);
+    if (entries.length === 0) { setDragMode(false); return; }
+    await Promise.all(entries.map(([stationId, [lat, lng]]) => dataLayer.updateStationPosition(stationId, lat, lng)));
+    updateStations((stations) => stations.map((s) => (positionOverrides[s.id] ? { ...s, lat: positionOverrides[s.id][0], lng: positionOverrides[s.id][1] } : s)));
     setDragMode(false);
-    closePanel();
-  }
-
-  function signOut() {
-    dataLayer.lecturerSignOut();
-    setLecturer(null);
-    setPreviewAdmin(false);
-    exit();
-  }
+    showMessage('Station positions saved.');
+  };
 
   return (
     <div className="admin-scrim">
       <div className="adm-head">
         <div>
-          <div style={{ fontSize: 9, letterSpacing: 3, color: '#a855f7', textTransform: 'uppercase' }}>
-            {previewAdmin ? 'Preview Mode' : `Lecturer · ${lecturer?.displayName ?? ''}`}
-          </div>
-          <div style={{ fontSize: 17, fontWeight: 'bold', color: '#f0fdf4' }}>🛠 Activity Manager</div>
+          <div style={{ fontSize: 10, letterSpacing: 2, color: '#c084fc', textTransform: 'uppercase' }}>Lecturer Admin</div>
+          <div style={{ fontSize: 16, fontWeight: 'bold', color: '#f0fdf4' }}>{activity.set.name}</div>
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button className="btn-g" style={{ width: 'auto', padding: '6px 12px', margin: 0 }} onClick={signOut}>Sign out</button>
-          <button className="btn-g" style={{ width: 'auto', padding: '6px 12px', margin: 0 }} onClick={exit}>Exit</button>
-        </div>
+        <button className="drawer-close" onClick={onClose}>✕ Close</button>
       </div>
+
       <div className="adm-tabs">
         {TABS.map((t) => (
           <button key={t.id} className={`atab${tab === t.id ? ' on' : ''}`} onClick={() => setTab(t.id)}>{t.label}</button>
         ))}
       </div>
-      <div className="adm-body">
-        {!BACKEND_ENABLED && (
-          <div style={{ background: '#1a0a0a', border: '1px solid #ef444444', borderRadius: 8, padding: 10, marginBottom: 12, fontSize: 11, color: '#fca5a5' }}>
-            Preview mode — no backend connected, so edits here won't be saved. See the README to connect Supabase.
-          </div>
-        )}
 
+      <div className="adm-body">
         {tab === 'overview' && (
           <>
-            <div style={{ background: '#0d0a1a', border: '1px solid #a855f744', borderRadius: 12, padding: 14, marginBottom: 12 }}>
-              <div style={{ fontSize: 10, letterSpacing: 2, color: '#a855f7', marginBottom: 8 }}>📍 REPOSITION MARKERS</div>
-              <div style={{ fontSize: 12, color: '#9a8aaa', lineHeight: 1.6, marginBottom: 10 }}>Enable drag mode to move any marker to its exact location.</div>
-              <button className="adm-btn" style={{ borderColor: dragMode ? '#22c55e' : '#a855f7', color: dragMode ? '#86efac' : '#c084fc' }} onClick={() => { setDragMode(!dragMode); exit(); }}>
-                {dragMode ? '🔒 Lock Positions' : '✋ Enable Drag Mode'}
-              </button>
+            <div className="acard">
+              <div className="flabel">Signed in as</div>
+              <div style={{ fontSize: 13, color: '#e8f0e0' }}>{lecturer ? lecturer.displayName || lecturer.email : 'Preview mode (not signed in)'}</div>
             </div>
-            {[
-              ['Observation stations', obsStations.length, '#0ea5e9'],
-              ['Rescue incidents', resStations.length, '#ef4444'],
-              ['Participants', overview?.participantCount ?? '—', '#c084fc'],
-              ['Your score (this device)', score, '#fde68a'],
-            ].map(([label, val, color]) => (
-              <div key={label as string} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: '#0d0d1a', border: `1px solid ${color}22`, borderRadius: 8, marginBottom: 6 }}>
-                <span style={{ fontSize: 12, color: '#c0c0d0' }}>{label}</span>
-                <span style={{ fontSize: 14, fontWeight: 'bold', color: color as string }}>{val}</span>
+
+            <div className="acard">
+              <div className="flabel">Join code</div>
+              <div style={{ fontSize: 22, fontWeight: 'bold', letterSpacing: 4, color: '#f0fdf4' }}>{activity.set.joinCode}</div>
+              <div style={{ fontSize: 11, color: '#6b9e70', marginTop: 4 }}>Give this code to students on the join screen.</div>
+            </div>
+
+            {BACKEND_ENABLED && isDemoSet && (
+              <button className="adm-btn" style={{ borderColor: '#7c3aed', color: '#c084fc' }} onClick={handleImportDemo} disabled={importing}>
+                {importing ? 'Importing…' : '📥 Import demo content into a new activity set'}
+              </button>
+            )}
+            {!BACKEND_ENABLED && (
+              <button className="adm-btn" onClick={() => showMessage('Connect a Supabase backend to create real activity sets — see the README.')}>
+                📥 Import demo content into a new activity set
+              </button>
+            )}
+            {BACKEND_ENABLED && (
+              <button className="adm-btn" onClick={handleCreateBlank} disabled={creatingBlank}>
+                {creatingBlank ? 'Creating…' : '✨ Start a brand new, empty activity set'}
+              </button>
+            )}
+
+            {BACKEND_ENABLED && !isDemoSet && (
+              <div className="acard">
+                <div className="flabel">Activity settings</div>
+                <label className="flabel">Name</label>
+                <input className="finput" value={settingsName} onChange={(e) => setSettingsName(e.target.value)} />
+                <label className="flabel">Join code</label>
+                <input className="finput" style={{ textTransform: 'uppercase', letterSpacing: 2 }} value={settingsCode} onChange={(e) => setSettingsCode(e.target.value)} maxLength={12} />
+                <label className="flabel">Proximity trigger (metres)</label>
+                <input className="finput" value={settingsProximity} onChange={(e) => setSettingsProximity(e.target.value)} />
+                {settingsError && <div style={{ color: '#ef4444', fontSize: 12, marginBottom: 8 }}>{settingsError}</div>}
+                <button className="adm-btn" style={{ textAlign: 'center', borderColor: '#7c3aed', color: '#c084fc' }} onClick={handleSaveSettings} disabled={savingSettings}>
+                  {savingSettings ? 'Saving…' : '💾 Save settings'}
+                </button>
               </div>
-            ))}
-            {overview && overview.leaderboard.length > 0 && (
-              <div style={{ marginTop: 12 }}>
-                <div style={{ fontSize: 10, letterSpacing: 2, color: '#a855f7', marginBottom: 8 }}>🏆 LEADERBOARD</div>
-                {overview.leaderboard.map((row, i) => (
-                  <div key={`${row.displayName}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 10px', background: '#0d0d1a', borderRadius: 6, marginBottom: 4, fontSize: 12 }}>
-                    <span style={{ color: '#d0d0e0' }}>{i + 1}. {row.displayName}</span>
-                    <span style={{ color: '#fde68a', fontWeight: 'bold' }}>{row.score}</span>
-                  </div>
+            )}
+
+            {BACKEND_ENABLED && mySets.length > 0 && (
+              <div className="acard">
+                <div className="flabel">My activity sets</div>
+                {mySets.map((set_) => (
+                  <button
+                    key={set_.id}
+                    className="adm-btn"
+                    style={{ borderColor: set_.id === activity.set.id ? '#7c3aed' : undefined, color: set_.id === activity.set.id ? '#c084fc' : undefined }}
+                    onClick={() => handleSwitchSet(set_.id)}
+                  >
+                    {set_.name} — {set_.joinCode}{set_.id === activity.set.id ? ' (current)' : ''}
+                  </button>
                 ))}
               </div>
             )}
-            {!BACKEND_ENABLED && (
-              <button
-                className="adm-btn"
-                style={{ marginTop: 8 }}
-                onClick={() => showMessage('Connect a Supabase backend to import this as a new activity set.')}
-              >
-                📥 Import demo content into a new activity set
-              </button>
+
+            {stats && (
+              <div className="acard">
+                <div className="flabel">Activity stats</div>
+                <div style={{ fontSize: 12, color: '#e8f0e0', lineHeight: 1.8 }}>
+                  {stats.participantCount} participant{stats.participantCount === 1 ? '' : 's'} · {stats.submissionCount} submission{stats.submissionCount === 1 ? '' : 's'}
+                </div>
+                {stats.leaderboard.length > 0 && (
+                  <>
+                    <div className="flabel" style={{ marginTop: 10 }}>Leaderboard</div>
+                    {stats.leaderboard.map((row, i) => (
+                      <div key={`${row.displayName}-${i}`} style={{ fontSize: 12, color: '#e8f0e0', display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}>
+                        <span>{i + 1}. {row.displayName}</span>
+                        <span style={{ color: '#f59e0b' }}>{row.score}</span>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
             )}
           </>
         )}
 
         {tab === 'stations' && (
           <>
-            <div style={{ fontSize: 10, letterSpacing: 2, color: '#0ea5e9', marginBottom: 10 }}>OBSERVATION STATIONS</div>
-            {obsStations.map((s) => (
+            <div className="flabel" style={{ marginBottom: 8 }}>Behaviour stations ({observations.length})</div>
+            {observations.map((s) => (
               <div key={s.id} className="acard" style={{ borderLeftColor: s.colour }}>
-                <div style={{ fontSize: 13, fontWeight: 'bold', color: '#f0fdf4' }}>{s.emoji} {s.title}</div>
-                <div style={{ fontSize: 10, color: '#6b9e70', margin: '3px 0' }}>{s.activityLabel} · {s.activityCode}</div>
-                <div style={{ fontSize: 10, color: s.colour }}>YT: {s.videoId || '(not set)'}</div>
-                {progress[s.id]?.status === 'completed' && <div style={{ fontSize: 10, color: '#22c55e', marginTop: 3 }}>✅ Completed (this device)</div>}
+                <div style={{ fontSize: 12, fontWeight: 'bold', color: '#f0fdf4' }}>{s.emoji} {s.title}</div>
+                <div style={{ fontSize: 10, color: '#6b9e70' }}>{s.activityLabel} · {s.activityCode}</div>
+                {stats && <div style={{ fontSize: 10, color: '#86efac', marginTop: 4 }}>{stats.completedByStation[s.id] ?? 0} completions</div>}
               </div>
             ))}
           </>
@@ -146,44 +321,64 @@ export default function AdminPanel() {
 
         {tab === 'rescues' && (
           <>
-            <div style={{ fontSize: 10, letterSpacing: 2, color: '#ef4444', marginBottom: 10 }}>RESCUE INCIDENTS</div>
-            {resStations.map((r) => {
-              const sc = SEVERITY_COLORS[r.severity];
-              const st = progress[r.id];
-              return (
-                <div key={r.id} className="acard" style={{ borderLeftColor: sc.border }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <div style={{ fontSize: 13, fontWeight: 'bold', color: '#f0fdf4' }}>{r.emoji} {r.animal}</div>
-                      <div style={{ fontSize: 10, color: '#6b9e70' }}>{r.locationLabel}</div>
-                      <span style={{ fontSize: 9, padding: '2px 6px', borderRadius: 4, background: sc.bg, color: sc.text }}>{r.severity}</span>
-                    </div>
-                    <div style={{ fontSize: 10, color: st?.status === 'completed' ? '#22c55e' : st ? '#60a5fa' : '#4a4a6a' }}>
-                      {st?.status === 'completed' ? '✅ Rescued' : st ? '🔍 Found' : '⚪ Not found'}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+            <div className="flabel" style={{ marginBottom: 8 }}>Rescue stations ({rescues.length})</div>
+            {rescues.map((s) => (
+              <div key={s.id} className="acard">
+                <div style={{ fontSize: 12, fontWeight: 'bold', color: '#f0fdf4' }}>{s.emoji} {s.animal}</div>
+                <div style={{ fontSize: 10, color: '#6b9e70' }}>{s.severity} · {s.locationLabel}</div>
+                {stats && <div style={{ fontSize: 10, color: '#86efac', marginTop: 4 }}>{stats.completedByStation[s.id] ?? 0} completions</div>}
+              </div>
+            ))}
           </>
         )}
 
         {tab === 'drag' && (
           <>
-            <div style={{ fontSize: 10, letterSpacing: 2, color: '#a855f7', marginBottom: 10 }}>DRAG TO REPOSITION</div>
-            <div style={{ fontSize: 12, color: '#6a4a9a', lineHeight: 1.6, marginBottom: 12 }}>
-              {dragMode ? 'Drag mode is ON. Drag any marker on the map to move it — the new position saves automatically.' : 'Drag mode is OFF. Enable it, then exit to the map and drag a marker.'}
+            <div className="flabel" style={{ marginBottom: 8 }}>Drag stations on the map to reposition</div>
+            <div style={{ fontSize: 12, color: '#e8f0e0', marginBottom: 10, lineHeight: 1.6 }}>
+              Turn on drag mode, close this panel, then drag any marker on the map to its new spot. Come back here to save.
             </div>
-            <button className="adm-btn" style={{ borderColor: dragMode ? '#22c55e' : '#a855f7', color: dragMode ? '#86efac' : '#c084fc' }} onClick={() => setDragMode(!dragMode)}>
-              {dragMode ? '🔒 Lock All Positions' : '✋ Enable Drag Mode'}
+            <button className="adm-btn" style={{ textAlign: 'center', borderColor: dragMode ? '#22c55e' : undefined, color: dragMode ? '#86efac' : undefined }} onClick={() => setDragMode(!dragMode)}>
+              {dragMode ? '✅ Drag mode ON — tap to turn off' : 'Turn on drag mode'}
             </button>
-            {dragMode && <button className="adm-btn" style={{ marginTop: 6 }} onClick={exit}>🗺 Exit to Map to Drag Markers</button>}
+            {dragMode && (
+              <button className="adm-btn" style={{ textAlign: 'center', marginTop: 8, borderColor: '#7c3aed', color: '#c084fc' }} onClick={commitDragPositions}>
+                💾 Save new positions ({Object.keys(positionOverrides).length})
+              </button>
+            )}
           </>
         )}
 
-        {tab === 'edit' && <EditTab />}
-        {tab === 'add' && <AddStationForm onDone={() => setTab('edit')} />}
-        {tab === 'bounds' && <BoundsEditor />}
+        {tab === 'edit' && (
+          <EditTab stations={activity.stations} onSave={handleSaveStation} onDelete={handleDeleteStation} />
+        )}
+
+        {tab === 'add' && (
+          <AddStationForm sites={activity.sites} stationCount={activity.stations.length} onCreate={handleCreateStation} />
+        )}
+
+        {tab === 'bounds' && (
+          <>
+            {activity.sites.map((site) => (
+              <BoundsEditor key={site.id} site={site} onSave={handleSaveSite} onCancel={() => {}} />
+            ))}
+            <button
+              className="adm-btn"
+              onClick={async () => {
+                const created = await dataLayer.createSite(activity.set.id, { name: 'New site', sw: [activity.set.centre[0] - 0.002, activity.set.centre[1] - 0.002], ne: [activity.set.centre[0] + 0.002, activity.set.centre[1] + 0.002], color: '#22c55e' });
+                updateSites((sites) => [...sites, created]);
+              }}
+            >
+              ➕ Add a site boundary
+            </button>
+          </>
+        )}
+
+        {tab === 'branding' && (
+          <BrandingTab lecturerId={lecturer?.id ?? null} branding={branding} onChanged={setBranding} />
+        )}
+
+        {tab === 'lecturers' && <LecturersTab />}
       </div>
     </div>
   );

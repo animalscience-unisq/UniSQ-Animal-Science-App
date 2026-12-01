@@ -1,69 +1,74 @@
 import { useState } from 'react';
-import { dataLayer } from '../../lib/dataLayer';
-import { useSessionStore } from '../../stores/sessionStore';
-import { useUiStore } from '../../stores/uiStore';
 import type { Site } from '../../types';
 
-export default function BoundsEditor() {
-  const sites = useSessionStore((s) => s.activity?.sites ?? []);
-  const updateSites = useSessionStore((s) => s.updateSites);
-  const showMessage = useUiStore((s) => s.showMessage);
-
-  return (
-    <>
-      {sites.map((site) => (
-        <SiteBoundsSection key={site.id} site={site} onSaved={(updated) => {
-          updateSites((all) => all.map((s) => (s.id === updated.id ? updated : s)));
-          showMessage(`${updated.name} boundary saved!`);
-        }} />
-      ))}
-    </>
-  );
+interface BoundsEditorProps {
+  site: Site;
+  onSave: (site: Site) => Promise<void>;
+  onCancel: () => void;
 }
 
-function SiteBoundsSection({ site, onSaved }: { site: Site; onSaved: (site: Site) => void }) {
+// Simple numeric-field bounds editor (SW/NE corners) — deliberately
+// not a draggable-rectangle map tool, since lecturers in the field
+// are more likely to paste coordinates from a GPS app than drag
+// corners precisely on a small phone screen.
+export default function BoundsEditor({ site, onSave, onCancel }: BoundsEditorProps) {
   const [swLat, setSwLat] = useState(String(site.sw[0]));
   const [swLng, setSwLng] = useState(String(site.sw[1]));
   const [neLat, setNeLat] = useState(String(site.ne[0]));
   const [neLng, setNeLng] = useState(String(site.ne[1]));
+  const [color, setColor] = useState(site.color);
+  const [name, setName] = useState(site.name);
   const [saving, setSaving] = useState(false);
 
-  async function save() {
-    const nums = [swLat, swLng, neLat, neLng].map(Number);
-    if (nums.some(Number.isNaN)) return;
+  const valid = [swLat, swLng, neLat, neLng].every((v) => v.trim() !== '' && !Number.isNaN(Number(v)));
+
+  const save = async () => {
     setSaving(true);
-    const updated: Site = { ...site, sw: [nums[0], nums[1]], ne: [nums[2], nums[3]] };
     try {
-      await dataLayer.updateSite(updated);
-      onSaved(updated);
+      await onSave({
+        ...site,
+        name,
+        color,
+        sw: [Number(swLat), Number(swLng)],
+        ne: [Number(neLat), Number(neLng)],
+      });
     } finally {
       setSaving(false);
     }
-  }
+  };
 
   return (
-    <div style={{ marginBottom: 20 }}>
-      <div style={{ fontSize: 10, letterSpacing: 2, color: site.color, marginBottom: 8, fontWeight: 'bold' }}>{site.name.toUpperCase()} BOUNDARY</div>
-      <div style={{ fontSize: 11, color: '#4a7a4e', marginBottom: 12, lineHeight: 1.6 }}>SW = south-west corner, NE = north-east corner.</div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
-        <Field label="SW Latitude" value={swLat} onChange={setSwLat} />
-        <Field label="SW Longitude" value={swLng} onChange={setSwLng} />
-        <Field label="NE Latitude" value={neLat} onChange={setNeLat} />
-        <Field label="NE Longitude" value={neLng} onChange={setNeLng} />
+    <div className="acard">
+      <label className="flabel">Site name</label>
+      <input className="finput" value={name} onChange={(e) => setName(e.target.value)} />
+      <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ flex: 1 }}>
+          <label className="flabel">SW latitude</label>
+          <input className="finput" value={swLat} onChange={(e) => setSwLat(e.target.value)} />
+        </div>
+        <div style={{ flex: 1 }}>
+          <label className="flabel">SW longitude</label>
+          <input className="finput" value={swLng} onChange={(e) => setSwLng(e.target.value)} />
+        </div>
       </div>
-      <button className="adm-btn" style={{ borderColor: '#22c55e', color: '#86efac', marginBottom: 16 }} disabled={saving} onClick={save}>
-        {saving ? 'Saving…' : '✅ Save & Redraw'}
-      </button>
-      <div style={{ height: 1, background: '#1a1a3a' }} />
-    </div>
-  );
-}
-
-function Field({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  return (
-    <div>
-      <label style={{ fontSize: 10, color: '#86efac', letterSpacing: 1, fontWeight: 'bold', display: 'block', marginBottom: 4 }}>{label}</label>
-      <input className="finput" value={value} onChange={(e) => onChange(e.target.value)} />
+      <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ flex: 1 }}>
+          <label className="flabel">NE latitude</label>
+          <input className="finput" value={neLat} onChange={(e) => setNeLat(e.target.value)} />
+        </div>
+        <div style={{ flex: 1 }}>
+          <label className="flabel">NE longitude</label>
+          <input className="finput" value={neLng} onChange={(e) => setNeLng(e.target.value)} />
+        </div>
+      </div>
+      <label className="flabel">Boundary colour</label>
+      <input className="finput" type="color" value={color} onChange={(e) => setColor(e.target.value)} style={{ padding: 4, height: 40 }} />
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className="adm-btn" style={{ flex: 1, textAlign: 'center' }} disabled={!valid || saving} onClick={save}>
+          {saving ? 'Saving…' : '💾 Save bounds'}
+        </button>
+        <button className="adm-btn" style={{ flex: 1, textAlign: 'center' }} onClick={onCancel}>Cancel</button>
+      </div>
     </div>
   );
 }

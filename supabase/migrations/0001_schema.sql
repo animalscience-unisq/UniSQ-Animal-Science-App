@@ -1,47 +1,37 @@
 -- ============================================================
--- WildWatch schema
---
--- Run this once against a fresh Supabase project (SQL Editor,
--- or `supabase db push` if you use the CLI). It creates every
--- table, the row-level-security policies that let students and
--- lecturers see only what they should, and two helper RPCs that
--- the client relies on. See README.md for the full setup flow.
+-- WildWatch — initial schema
+-- Run this once in the Supabase SQL Editor (Dashboard → SQL Editor
+-- → New query → paste → Run) on a fresh project.
 -- ============================================================
 
-create extension if not exists pgcrypto;
-
--- ------------------------------------------------------------
--- profiles: one row per auth.users row. role decides whether the
--- account can own/edit activity content (lecturer) or only join
--- and submit (student). Students normally use anonymous auth and
--- never see this distinction; lecturers sign up with a real email.
--- ------------------------------------------------------------
-create table if not exists profiles (
+-- ---- profiles: one row per authenticated user, tracks role ----
+create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
-  role text not null default 'student' check (role in ('lecturer', 'student')),
+  role text not null default 'student' check (role in ('student', 'lecturer')),
   display_name text,
   created_at timestamptz not null default now()
 );
 
-alter table profiles enable row level security;
+alter table public.profiles enable row level security;
 
-create policy "profiles: read own" on profiles
+drop policy if exists "profiles_select_own" on public.profiles;
+create policy "profiles_select_own" on public.profiles
   for select using (auth.uid() = id);
 
-create policy "profiles: update own" on profiles
+drop policy if exists "profiles_update_own" on public.profiles;
+create policy "profiles_update_own" on public.profiles
   for update using (auth.uid() = id);
 
--- Auto-create a profile row whenever a new auth user is created
--- (both anonymous student sign-ins and real lecturer sign-ups).
-create or replace function handle_new_user()
+-- Automatically create a profile row whenever a new auth user signs up
+-- (anonymous student sign-ins included — they default to role 'student').
+create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
-security definer
-set search_path = public
+security definer set search_path = public
 as $$
 begin
-  insert into profiles (id, display_name)
-  values (new.id, coalesce(new.raw_user_meta_data->>'display_name', 'New user'))
+  insert into public.profiles (id, display_name)
+  values (new.id, new.raw_user_meta_data ->> 'display_name')
   on conflict (id) do nothing;
   return new;
 end;
@@ -50,66 +40,52 @@ $$;
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
-  for each row execute function handle_new_user();
+  for each row execute function public.handle_new_user();
 
--- A signed-in (non-anonymous) user calls this once to become a
--- lecturer able to create and own activity sets. This is a simple
--- self-service upgrade suitable for a small course deployment —
--- for a larger rollout, gate it with an email-domain check or an
--- invite code instead of leaving it open to any authenticated user.
-create or replace function become_lecturer()
+-- Called by the app right after a lecturer signs up, to upgrade their
+-- own profile to role 'lecturer'. Runs as the caller (not security
+-- definer) so a student can never call this to promote themselves to
+-- a *different* user's row — only their own, via auth.uid().
+create or replace function public.become_lecturer()
 returns void
-language plpgsql
-security definer
-set search_path = public
+language sql
+security invoker
 as $$
-begin
-  update profiles set role = 'lecturer' where id = auth.uid();
-end;
+  update public.profiles set role = 'lecturer' where id = auth.uid();
 $$;
 
--- ------------------------------------------------------------
--- activity_sets: one deployable field activity (a course's map +
--- stations). A lecturer can own several (different units, terms).
--- ------------------------------------------------------------
-create table if not exists activity_sets (
+-- ---- activity_sets: one deployable field activity ----
+create table if not exists public.activity_sets (
   id uuid primary key default gen_random_uuid(),
+  lecturer_id uuid not null references public.profiles(id) on delete cascade,
   name text not null,
-  description text default '',
+  description text not null default '',
   join_code text not null unique,
   centre_lat double precision not null,
   centre_lng double precision not null,
   default_zoom int not null default 18,
   proximity_metres int not null default 40,
   is_active boolean not null default true,
-  lecturer_id uuid references profiles(id) on delete set null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 
-alter table activity_sets enable row level security;
+create index if not exists activity_sets_join_code_idx on public.activity_sets (upper(join_code));
 
-create policy "activity_sets: lecturer manages own" on activity_sets
-  for all using (auth.uid() = lecturer_id) with check (auth.uid() = lecturer_id);
+alter table public.activity_sets enable row level security;
 
--- Students never query this table directly by id scan — they look
--- an activity set up by join code through the RPC below, which is
--- SECURITY DEFINER and bypasses RLS deliberately for that one path.
-create or replace function get_activity_set_by_join_code(code text)
-returns activity_sets
-language sql
-security definer
-set search_path = public
-stable
-as $$
-  select * from activity_sets where join_code = upper(code) and is_active = true limit 1;
-$$;
+drop policy if exists "activity_sets_select_active" on public.activity_sets;
+create policy "activity_sets_select_active" on public.activity_sets
+  for select using (is_active or lecturer_id = auth.uid());
 
--- ------------------------------------------------------------
--- sites: mapped boundary areas within an activity set.
--- ------------------------------------------------------------
-create table if not exists sites (
+drop policy if exists "activity_sets_lecturer_all" on public.activity_sets;
+create policy "activity_sets_lecturer_all" on public.activity_sets
+  for all using (lecturer_id = auth.uid()) with check (lecturer_id = auth.uid());
+
+-- ---- sites: mapped boundary areas within an activity set ----
+create table if not exists public.sites (
   id uuid primary key default gen_random_uuid(),
-  activity_set_id uuid not null references activity_sets(id) on delete cascade,
+  activity_set_id uuid not null references public.activity_sets(id) on delete cascade,
   name text not null,
   sw_lat double precision not null,
   sw_lng double precision not null,
@@ -118,53 +94,49 @@ create table if not exists sites (
   color text not null default '#22c55e'
 );
 
-alter table sites enable row level security;
+alter table public.sites enable row level security;
 
-create policy "sites: readable by anyone" on sites for select using (true);
+drop policy if exists "sites_select_all" on public.sites;
+create policy "sites_select_all" on public.sites for select using (true);
 
-create policy "sites: lecturer manages own" on sites
+drop policy if exists "sites_lecturer_write" on public.sites;
+create policy "sites_lecturer_write" on public.sites
   for all using (
-    exists (select 1 from activity_sets a where a.id = sites.activity_set_id and a.lecturer_id = auth.uid())
+    exists (select 1 from public.activity_sets a where a.id = activity_set_id and a.lecturer_id = auth.uid())
   ) with check (
-    exists (select 1 from activity_sets a where a.id = sites.activity_set_id and a.lecturer_id = auth.uid())
+    exists (select 1 from public.activity_sets a where a.id = activity_set_id and a.lecturer_id = auth.uid())
   );
 
--- ------------------------------------------------------------
--- stations: observation or rescue points. Type-specific fields
--- (title/animal name, quiz, treatments, worksheet fields, etc.)
--- live in `data` jsonb so the schema stays stable as content
--- evolves — this is what makes the app a reusable framework
--- rather than hard-coded to one field trip.
--- ------------------------------------------------------------
-create table if not exists stations (
+-- ---- stations: observation or rescue points ----
+create table if not exists public.stations (
   id uuid primary key default gen_random_uuid(),
-  activity_set_id uuid not null references activity_sets(id) on delete cascade,
-  site_id uuid references sites(id) on delete set null,
+  activity_set_id uuid not null references public.activity_sets(id) on delete cascade,
+  site_id uuid references public.sites(id) on delete set null,
   type text not null check (type in ('observation', 'rescue')),
   lat double precision not null,
   lng double precision not null,
-  zone text default '',
-  emoji text default '📍',
-  sort_order int default 0,
+  zone text not null default '',
+  emoji text not null default '📍',
+  sort_order int not null default 0,
   data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
-create index if not exists stations_activity_set_idx on stations(activity_set_id);
+alter table public.stations enable row level security;
 
-alter table stations enable row level security;
+drop policy if exists "stations_select_all" on public.stations;
+create policy "stations_select_all" on public.stations for select using (true);
 
-create policy "stations: readable by anyone" on stations for select using (true);
-
-create policy "stations: lecturer manages own" on stations
+drop policy if exists "stations_lecturer_write" on public.stations;
+create policy "stations_lecturer_write" on public.stations
   for all using (
-    exists (select 1 from activity_sets a where a.id = stations.activity_set_id and a.lecturer_id = auth.uid())
+    exists (select 1 from public.activity_sets a where a.id = activity_set_id and a.lecturer_id = auth.uid())
   ) with check (
-    exists (select 1 from activity_sets a where a.id = stations.activity_set_id and a.lecturer_id = auth.uid())
+    exists (select 1 from public.activity_sets a where a.id = activity_set_id and a.lecturer_id = auth.uid())
   );
 
-create or replace function touch_updated_at()
+create or replace function public.touch_updated_at()
 returns trigger language plpgsql as $$
 begin
   new.updated_at = now();
@@ -172,46 +144,49 @@ begin
 end;
 $$;
 
-drop trigger if exists stations_touch_updated_at on stations;
+drop trigger if exists stations_touch_updated_at on public.stations;
 create trigger stations_touch_updated_at
-  before update on stations
-  for each row execute function touch_updated_at();
+  before update on public.stations
+  for each row execute function public.touch_updated_at();
 
--- ------------------------------------------------------------
--- participants: one row per (auth user, activity set). Students
--- join anonymously — auth.uid() from an anonymous sign-in becomes
--- auth_user_id, so their identity is stable across the session
--- without needing a password, while still being a real database
--- identity RLS can key off.
--- ------------------------------------------------------------
-create table if not exists participants (
+drop trigger if exists activity_sets_touch_updated_at on public.activity_sets;
+create trigger activity_sets_touch_updated_at
+  before update on public.activity_sets
+  for each row execute function public.touch_updated_at();
+
+-- ---- participants: one row per student per activity set ----
+create table if not exists public.participants (
   id uuid primary key default gen_random_uuid(),
   auth_user_id uuid not null references auth.users(id) on delete cascade,
-  activity_set_id uuid not null references activity_sets(id) on delete cascade,
+  activity_set_id uuid not null references public.activity_sets(id) on delete cascade,
   display_name text not null,
   student_id text,
-  device_id text,
+  device_id text not null,
   created_at timestamptz not null default now(),
   unique (auth_user_id, activity_set_id)
 );
 
-alter table participants enable row level security;
+alter table public.participants enable row level security;
 
-create policy "participants: self manages own" on participants
-  for all using (auth.uid() = auth_user_id) with check (auth.uid() = auth_user_id);
-
-create policy "participants: lecturer reads own activity set" on participants
+drop policy if exists "participants_select_own_or_lecturer" on public.participants;
+create policy "participants_select_own_or_lecturer" on public.participants
   for select using (
-    exists (select 1 from activity_sets a where a.id = participants.activity_set_id and a.lecturer_id = auth.uid())
+    auth_user_id = auth.uid()
+    or exists (select 1 from public.activity_sets a where a.id = activity_set_id and a.lecturer_id = auth.uid())
   );
 
--- ------------------------------------------------------------
--- station_progress: current status per participant per station —
--- what the map/drawer reads to know what's done.
--- ------------------------------------------------------------
-create table if not exists station_progress (
-  participant_id uuid not null references participants(id) on delete cascade,
-  station_id uuid not null references stations(id) on delete cascade,
+drop policy if exists "participants_upsert_own" on public.participants;
+create policy "participants_upsert_own" on public.participants
+  for insert with check (auth_user_id = auth.uid());
+
+drop policy if exists "participants_update_own" on public.participants;
+create policy "participants_update_own" on public.participants
+  for update using (auth_user_id = auth.uid());
+
+-- ---- station_progress: per-participant completion state ----
+create table if not exists public.station_progress (
+  participant_id uuid not null references public.participants(id) on delete cascade,
+  station_id uuid not null references public.stations(id) on delete cascade,
   status text not null default 'not_started' check (status in ('not_started', 'found', 'completed')),
   score_earned int not null default 0,
   answers jsonb,
@@ -221,54 +196,69 @@ create table if not exists station_progress (
   primary key (participant_id, station_id)
 );
 
-alter table station_progress enable row level security;
+alter table public.station_progress enable row level security;
 
-create policy "station_progress: self manages own" on station_progress
-  for all using (
-    exists (select 1 from participants p where p.id = station_progress.participant_id and p.auth_user_id = auth.uid())
-  ) with check (
-    exists (select 1 from participants p where p.id = station_progress.participant_id and p.auth_user_id = auth.uid())
-  );
-
-create policy "station_progress: lecturer reads own activity set" on station_progress
+drop policy if exists "progress_select_own_or_lecturer" on public.station_progress;
+create policy "progress_select_own_or_lecturer" on public.station_progress
   for select using (
-    exists (
-      select 1 from participants p
-      join activity_sets a on a.id = p.activity_set_id
-      where p.id = station_progress.participant_id and a.lecturer_id = auth.uid()
+    exists (select 1 from public.participants p where p.id = participant_id and p.auth_user_id = auth.uid())
+    or exists (
+      select 1 from public.participants p
+      join public.activity_sets a on a.id = p.activity_set_id
+      where p.id = participant_id and a.lecturer_id = auth.uid()
     )
   );
 
--- ------------------------------------------------------------
--- submissions: append-only log of every observation/quiz/treatment
--- a student submits. This is what survives even if a device is
--- lost or its storage is cleared, and what a lecturer can export
--- for grading.
--- ------------------------------------------------------------
-create table if not exists submissions (
-  id uuid primary key default gen_random_uuid(),
-  participant_id uuid not null references participants(id) on delete cascade,
-  activity_set_id uuid not null references activity_sets(id) on delete cascade,
-  station_id uuid not null references stations(id) on delete cascade,
+drop policy if exists "progress_upsert_own" on public.station_progress;
+create policy "progress_upsert_own" on public.station_progress
+  for insert with check (
+    exists (select 1 from public.participants p where p.id = participant_id and p.auth_user_id = auth.uid())
+  );
+
+drop policy if exists "progress_update_own" on public.station_progress;
+create policy "progress_update_own" on public.station_progress
+  for update using (
+    exists (select 1 from public.participants p where p.id = participant_id and p.auth_user_id = auth.uid())
+  );
+
+-- ---- submissions: append-only log of every answer/quiz/treatment ----
+create table if not exists public.submissions (
+  id text primary key,
+  participant_id uuid not null references public.participants(id) on delete cascade,
+  activity_set_id uuid not null references public.activity_sets(id) on delete cascade,
+  station_id uuid not null references public.stations(id) on delete cascade,
   kind text not null check (kind in ('observation', 'quiz', 'treatment')),
   payload jsonb not null default '{}'::jsonb,
   score_delta int not null default 0,
   created_at timestamptz not null default now()
 );
 
-create index if not exists submissions_activity_set_idx on submissions(activity_set_id);
-create index if not exists submissions_participant_idx on submissions(participant_id);
+alter table public.submissions enable row level security;
 
-alter table submissions enable row level security;
-
-create policy "submissions: self inserts and reads own" on submissions
-  for all using (
-    exists (select 1 from participants p where p.id = submissions.participant_id and p.auth_user_id = auth.uid())
-  ) with check (
-    exists (select 1 from participants p where p.id = submissions.participant_id and p.auth_user_id = auth.uid())
-  );
-
-create policy "submissions: lecturer reads own activity set" on submissions
+drop policy if exists "submissions_select_own_or_lecturer" on public.submissions;
+create policy "submissions_select_own_or_lecturer" on public.submissions
   for select using (
-    exists (select 1 from activity_sets a where a.id = submissions.activity_set_id and a.lecturer_id = auth.uid())
+    exists (select 1 from public.participants p where p.id = participant_id and p.auth_user_id = auth.uid())
+    or exists (select 1 from public.activity_sets a where a.id = activity_set_id and a.lecturer_id = auth.uid())
   );
+
+drop policy if exists "submissions_insert_own" on public.submissions;
+create policy "submissions_insert_own" on public.submissions
+  for insert with check (
+    exists (select 1 from public.participants p where p.id = participant_id and p.auth_user_id = auth.uid())
+  );
+
+-- ---- RPC: look up an activity set by its student-facing join code ----
+create or replace function public.get_activity_set_by_join_code(code text)
+returns public.activity_sets
+language sql
+security definer set search_path = public
+stable
+as $$
+  select * from public.activity_sets
+  where upper(join_code) = upper(code) and is_active
+  limit 1;
+$$;
+
+grant execute on function public.get_activity_set_by_join_code(text) to anon, authenticated;
+grant execute on function public.become_lecturer() to authenticated;

@@ -2,7 +2,7 @@ import { supabase, BACKEND_ENABLED } from './supabase';
 import { DEMO_ACTIVITY_SET, DEMO_SITES, DEMO_STATIONS } from './demoData';
 import * as offline from './offlineDb';
 import { activitySetFromRow, activitySetToRow, siteFromRow, siteToRow, stationFromRow, stationToRow } from './mappers';
-import { genId } from './geo';
+import { genId, randomJoinCode } from './geo';
 import type {
   ActivitySet, LecturerProfile, Participant, Site, Station, StationProgress, Submission,
 } from '../types';
@@ -372,6 +372,13 @@ export const dataLayer = {
 
   // ---- Lecturer content management ----
 
+  async listLecturers(): Promise<LecturerProfile[]> {
+    if (!BACKEND_ENABLED) return [];
+    const { data, error } = await supabase!.from('profiles').select('id, display_name').eq('role', 'lecturer');
+    if (error) throw error;
+    return (data ?? []).map((row) => ({ id: row.id, email: '', displayName: row.display_name ?? '(no name)' }));
+  },
+
   async listMyActivitySets(lecturerId: string): Promise<ActivitySet[]> {
     if (!BACKEND_ENABLED) return [];
     const { data, error } = await supabase!.from('activity_sets').select('*').eq('lecturer_id', lecturerId).order('created_at', { ascending: false });
@@ -387,11 +394,12 @@ export const dataLayer = {
     return activitySetFromRow(data);
   },
 
-  async updateActivitySet(id: string, patch: Partial<ActivitySet>): Promise<void> {
-    if (!BACKEND_ENABLED) return;
+  async updateActivitySet(id: string, patch: Partial<ActivitySet>): Promise<ActivitySet> {
+    if (!BACKEND_ENABLED) throw new Error('Connect a Supabase backend to edit activity settings.');
     const row = activitySetToRow(patch);
-    const { error } = await supabase!.from('activity_sets').update(row).eq('id', id);
-    if (error) throw error;
+    const { data, error } = await supabase!.from('activity_sets').update(row).eq('id', id).select().single();
+    if (error || !data) throw error ?? new Error('update failed');
+    return activitySetFromRow(data);
   },
 
   async createSite(activitySetId: string, input: Omit<Site, 'id' | 'activitySetId'>): Promise<Site> {
@@ -434,26 +442,36 @@ export const dataLayer = {
     await supabase!.from('stations').delete().eq('id', stationId);
   },
 
-  async importDemoContent(lecturerId: string): Promise<ActivitySet> {
+  // Clones the bundled WildWatch demo content into a brand-new activity
+  // set owned by this lecturer, with its own fresh join code. Returns the
+  // full bundle (not just the ActivitySet row) so the caller can switch
+  // the UI straight to it without a second round trip.
+  async importDemoContent(lecturerId: string): Promise<ActivityBundle> {
     if (!BACKEND_ENABLED) throw new Error('Connect a Supabase backend to import the demo content.');
     const set_ = await this.createActivitySet(lecturerId, {
       name: 'WildWatch demo (copy)',
       description: DEMO_ACTIVITY_SET.description,
-      joinCode: genId('WW').toUpperCase().slice(0, 8),
+      joinCode: randomJoinCode(),
       centre: DEMO_ACTIVITY_SET.centre,
       defaultZoom: DEMO_ACTIVITY_SET.defaultZoom,
       proximityMetres: DEMO_ACTIVITY_SET.proximityMetres,
       isActive: true,
     });
     const siteIdMap: Record<string, string> = {};
+    const sites: Site[] = [];
     for (const site of DEMO_SITES) {
       const created = await this.createSite(set_.id, { name: site.name, sw: site.sw, ne: site.ne, color: site.color });
       siteIdMap[site.id] = created.id;
+      sites.push(created);
     }
+    const stations: Station[] = [];
     for (const station of DEMO_STATIONS) {
-      await this.createStation(set_.id, { ...station, siteId: station.siteId ? siteIdMap[station.siteId] ?? null : null });
+      const created = await this.createStation(set_.id, { ...station, siteId: station.siteId ? siteIdMap[station.siteId] ?? null : null });
+      stations.push(created);
     }
-    return set_;
+    const bundle: ActivityBundle = { set: set_, sites, stations };
+    await offline.cacheActivity(bundle.set, bundle.sites, bundle.stations);
+    return bundle;
   },
 
   // ---- Lecturer dashboard aggregation ----
