@@ -134,4 +134,5 @@ export interface LecturerProfile {
   id: string;
   email: string;
   displayName: string;
+  disabled?: boolean;
 }

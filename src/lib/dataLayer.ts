@@ -368,6 +368,10 @@ export const dataLayer = {
       await supabase!.auth.signOut();
       throw new Error(`This account is not registered as a lecturer (current role: "${profile.role}").`);
     }
+    if (profile.disabled) {
+      await supabase!.auth.signOut();
+      throw new Error('This lecturer account has been disabled.');
+    }
     return { id: data.user.id, email: data.user.email ?? email, displayName: profile.display_name ?? email };
   },
 
@@ -390,9 +394,22 @@ export const dataLayer = {
 
   async listLecturers(): Promise<LecturerProfile[]> {
     if (!BACKEND_ENABLED) return [];
-    const { data, error } = await supabase!.from('profiles').select('id, display_name').eq('role', 'lecturer');
+    const { data, error } = await supabase!.from('profiles').select('id, display_name, disabled').eq('role', 'lecturer');
     if (error) throw error;
-    return (data ?? []).map((row) => ({ id: row.id, email: '', displayName: row.display_name ?? '(no name)' }));
+    return (data ?? []).map((row) => ({ id: row.id, email: '', displayName: row.display_name ?? '(no name)', disabled: row.disabled ?? false }));
+  },
+
+  // There's no way to permanently delete the underlying Supabase Auth
+  // account from here — that needs the secret/service_role key, which
+  // must never be shipped in client code. This instead flips a
+  // `disabled` flag that lecturerSignIn() checks, which has the same
+  // practical effect (that username/password stops working). To fully
+  // remove the account, delete it from the Supabase dashboard under
+  // Authentication → Users.
+  async setLecturerDisabled(id: string, disabled: boolean): Promise<void> {
+    if (!BACKEND_ENABLED) return;
+    const { error } = await supabase!.from('profiles').update({ disabled }).eq('id', id);
+    if (error) throw error;
   },
 
   async listMyActivitySets(lecturerId: string): Promise<ActivitySet[]> {
