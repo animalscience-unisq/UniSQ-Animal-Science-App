@@ -11,6 +11,7 @@ import BrandingTab from './BrandingTab';
 import LecturersTab from './LecturersTab';
 import { fetchBranding, type BrandingInfo } from '../../lib/branding';
 import { randomJoinCode } from '../../lib/geo';
+import { DEMO_ACTIVITY_SET } from '../../lib/demoData';
 import type { ActivitySet, Site, Station } from '../../types';
 
 type Tab = 'overview' | 'stations' | 'rescues' | 'drag' | 'edit' | 'add' | 'bounds' | 'branding' | 'lecturers';
@@ -74,19 +75,32 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
     dataLayer.fetchActivityOverview(activity.set.id).then(setStats).catch(() => setStats(null));
   }, [activity?.set.id, isDemoSet, activity]);
 
+  // Fetches the signed-in lecturer's activity sets and, if they don't
+  // have one loaded into the current session yet (e.g. they came
+  // straight here from the join screen without ever joining an
+  // activity as a student), automatically opens their most recent
+  // one rather than leaving them stuck on an empty panel.
   useEffect(() => {
     if (!BACKEND_ENABLED || !lecturer) return;
-    dataLayer.listMyActivitySets(lecturer.id).then(setMySets).catch(() => setMySets([]));
+    (async () => {
+      try {
+        const sets = await dataLayer.listMyActivitySets(lecturer.id);
+        setMySets(sets);
+        if (!activity && sets.length > 0) {
+          const bundle = await dataLayer.loadActivity(sets[0].id);
+          if (bundle) setActivity(bundle);
+        }
+      } catch {
+        setMySets([]);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lecturer]);
 
   useEffect(() => {
     if (!BACKEND_ENABLED) return;
     fetchBranding().then(setBranding).catch(() => setBranding(null));
   }, []);
-
-  if (!activity) return null;
-  const observations = activity.stations.filter((s): s is Extract<Station, { type: 'observation' }> => s.type === 'observation');
-  const rescues = activity.stations.filter((s): s is Extract<Station, { type: 'rescue' }> => s.type === 'rescue');
 
   // ---- Fix: this now does a real import instead of just showing a
   // message. It clones the bundled demo content into a brand-new
@@ -125,8 +139,8 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
         name: 'New activity',
         description: '',
         joinCode: randomJoinCode(),
-        centre: activity.set.centre,
-        defaultZoom: activity.set.defaultZoom,
+        centre: activity?.set.centre ?? DEMO_ACTIVITY_SET.centre,
+        defaultZoom: activity?.set.defaultZoom ?? DEMO_ACTIVITY_SET.defaultZoom,
         proximityMetres: 40,
         isActive: true,
       });
@@ -149,6 +163,67 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
       showMessage(`Switched to "${bundle.set.name}"`);
     }
   };
+
+  // No activity loaded yet — most likely a lecturer who came straight
+  // here from the join screen's admin link without ever joining an
+  // activity as a student first. Offer to resume one of their own
+  // activity sets, or create a first one, instead of showing a blank
+  // or broken panel. Everything below this point can safely assume
+  // `activity` exists.
+  if (!activity) {
+    return (
+      <div className="admin-scrim">
+        <div className="adm-head">
+          <div>
+            <div style={{ fontSize: 10, letterSpacing: 2, color: '#c084fc', textTransform: 'uppercase' }}>Lecturer Admin</div>
+            <div style={{ fontSize: 16, fontWeight: 'bold', color: '#f0fdf4' }}>Welcome</div>
+          </div>
+          <button className="drawer-close" onClick={onClose}>✕ Close</button>
+        </div>
+        <div className="adm-body">
+          <div className="acard">
+            <div className="flabel">Signed in as</div>
+            <div style={{ fontSize: 13, color: '#e8f0e0' }}>{lecturer ? lecturer.displayName || lecturer.email : 'Preview mode (not signed in)'}</div>
+          </div>
+
+          {mySets.length > 0 && (
+            <div className="acard">
+              <div className="flabel">My activity sets</div>
+              {mySets.map((set_) => (
+                <button key={set_.id} className="adm-btn" onClick={() => handleSwitchSet(set_.id)}>
+                  {set_.name} — {set_.joinCode}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="acard">
+            <div className="flabel">Get started</div>
+            <div style={{ fontSize: 12, color: '#e8f0e0', marginBottom: 10, lineHeight: 1.6 }}>
+              You don't have an activity open yet. Create one below to get a join code you can give to students.
+            </div>
+            {BACKEND_ENABLED ? (
+              <>
+                <button className="adm-btn" style={{ borderColor: '#7c3aed', color: '#c084fc' }} onClick={handleImportDemo} disabled={importing}>
+                  {importing ? 'Importing…' : '📥 Import the WildWatch demo content'}
+                </button>
+                <button className="adm-btn" onClick={handleCreateBlank} disabled={creatingBlank}>
+                  {creatingBlank ? 'Creating…' : '✨ Start a brand new, empty activity'}
+                </button>
+              </>
+            ) : (
+              <button className="adm-btn" onClick={() => showMessage('Connect a Supabase backend to create real activity sets — see the README.')}>
+                📥 Import the WildWatch demo content
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const observations = activity.stations.filter((s): s is Extract<Station, { type: 'observation' }> => s.type === 'observation');
+  const rescues = activity.stations.filter((s): s is Extract<Station, { type: 'rescue' }> => s.type === 'rescue');
 
   const handleSaveSettings = async () => {
     setSettingsError(null);

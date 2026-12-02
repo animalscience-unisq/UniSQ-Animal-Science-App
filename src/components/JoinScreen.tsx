@@ -6,9 +6,10 @@ interface JoinScreenProps {
   onJoin: (joinCode: string, displayName: string, studentId: string) => Promise<void>;
   error: string | null;
   busy: boolean;
+  onOpenLogin: () => void;
 }
 
-export default function JoinScreen({ onJoin, error, busy }: JoinScreenProps) {
+export default function JoinScreen({ onJoin, error, busy, onOpenLogin }: JoinScreenProps) {
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [studentId, setStudentId] = useState('');
@@ -50,6 +51,13 @@ export default function JoinScreen({ onJoin, error, busy }: JoinScreenProps) {
           Progress is saved on this device only.
         </div>
       )}
+
+      <button
+        onClick={onOpenLogin}
+        style={{ marginTop: 22, background: 'transparent', border: 'none', color: 'rgba(192,132,252,0.7)', fontSize: 11, letterSpacing: 1, cursor: 'pointer' }}
+      >
+        🔒 Lecturer Admin
+      </button>
     </div>
   );
 }
