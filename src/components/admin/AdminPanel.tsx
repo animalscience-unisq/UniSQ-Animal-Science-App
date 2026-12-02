@@ -277,9 +277,9 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
                 <div style={{ fontSize: 11, color: '#6b9e70', marginTop: 4 }}>Give this code to students on the join screen.</div>
               </div>
 
-              {BACKEND_ENABLED && isDemoSet && (
+              {BACKEND_ENABLED && (
                 <button className="adm-btn" style={{ borderColor: '#7c3aed', color: '#c084fc' }} onClick={handleImportDemo} disabled={importing}>
-                  {importing ? 'Importing…' : '📥 Import demo content into a new activity set'}
+                  {importing ? 'Importing…' : '📥 Import the WildWatch wildlife demo content into a new activity set'}
                 </button>
               )}
               {!BACKEND_ENABLED && (
