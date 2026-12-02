@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { dataLayer } from './lib/dataLayer';
 import * as offline from './lib/offlineDb';
 import { applyBranding, fetchBranding } from './lib/branding';
+import { useBrandingStore } from './stores/brandingStore';
 import { useGeolocation } from './hooks/useGeolocation';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useProximity } from './hooks/useProximity';
@@ -70,7 +71,12 @@ export default function App() {
   // ---- Apply any lecturer-set custom app icon, independent of which
   // activity (if any) the device resumes into below. ----
   useEffect(() => {
-    fetchBranding().then(applyBranding).catch(() => {});
+    fetchBranding()
+      .then((branding) => {
+        applyBranding(branding);
+        useBrandingStore.getState().setAppName(branding.appName);
+      })
+      .catch(() => {});
   }, []);
 
   // ---- Bootstrap: try to resume the last joined activity from cache ----

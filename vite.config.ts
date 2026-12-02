@@ -10,8 +10,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'icons/*.png'],
       manifest: {
-        name: 'WildWatch — Field Activity',
-        short_name: 'WildWatch',
+        name: 'UniSQ Animal Science — Field Activity',
+        short_name: 'Animal Science',
         description: 'GPS field activity app for animal science observation and rescue training.',
         theme_color: '#0a1a0d',
         background_color: '#0a1a0d',

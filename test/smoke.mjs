@@ -12,7 +12,7 @@ const BASE = 'http://127.0.0.1:4173';
   page.on('console', (msg) => { if (msg.type() === 'error') errors.push(`console: ${msg.text()}`); });
 
   await page.goto(BASE, { waitUntil: 'networkidle' });
-  await page.waitForSelector('text=Join WildWatch', { timeout: 10000 });
+  await page.waitForSelector('text=Join UniSQ Animal Science', { timeout: 10000 });
   console.log('✓ Join screen rendered');
 
   await page.fill('input[placeholder="JOIN CODE"]', 'WILD26');
@@ -54,7 +54,7 @@ const BASE = 'http://127.0.0.1:4173';
   console.log('✓ Overview shows the right call-to-action for demo mode (no backend connected)');
 
   await page.click('.atab:has-text("Icon")');
-  await page.waitForSelector('text=App icon', { timeout: 5000 });
+  await page.waitForSelector('text=App name', { timeout: 5000 });
   console.log('✓ Icon (branding) tab renders');
 
   await page.click('.atab:has-text("Lecturers")');

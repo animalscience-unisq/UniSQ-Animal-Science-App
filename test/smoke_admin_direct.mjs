@@ -14,7 +14,7 @@ const BASE = 'http://127.0.0.1:4173';
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
 
   await page.goto(BASE, { waitUntil: 'networkidle' });
-  await page.waitForSelector('text=Join WildWatch', { timeout: 10000 });
+  await page.waitForSelector('text=Join UniSQ Animal Science', { timeout: 10000 });
   console.log('✓ Join screen rendered (no activity joined yet)');
 
   // This is the direct path a brand new lecturer must have, with

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { DEMO_ACTIVITY_SET } from '../lib/demoData';
 import { BACKEND_ENABLED } from '../lib/supabase';
+import { useBrandingStore } from '../stores/brandingStore';
 
 interface JoinScreenProps {
   onJoin: (joinCode: string, displayName: string, studentId: string) => Promise<void>;
@@ -15,12 +16,13 @@ export default function JoinScreen({ onJoin, error, busy, onOpenLogin }: JoinScr
   const [studentId, setStudentId] = useState('');
 
   const canSubmit = code.trim().length > 0 && name.trim().length > 0 && !busy;
+  const appName = useBrandingStore((s) => s.appName);
 
   return (
     <div className="center-scrim" style={{ display: 'flex' }}>
       <div style={{ fontSize: 44, marginBottom: 8 }}>🦘</div>
       <div style={{ fontSize: 10, letterSpacing: 4, color: '#f59e0b', textTransform: 'uppercase', marginBottom: 6 }}>Field Activity</div>
-      <div style={{ fontSize: 24, fontWeight: 'bold', color: '#f0fdf4', marginBottom: 22, textAlign: 'center' }}>Join WildWatch</div>
+      <div style={{ fontSize: 24, fontWeight: 'bold', color: '#f0fdf4', marginBottom: 22, textAlign: 'center' }}>Join {appName}</div>
 
       <input
         className="text-input"
@@ -47,7 +49,7 @@ export default function JoinScreen({ onJoin, error, busy, onOpenLogin }: JoinScr
       {!BACKEND_ENABLED && (
         <div style={{ marginTop: 18, fontSize: 11, color: '#4a7a4e', textAlign: 'center', maxWidth: 300, lineHeight: 1.6 }}>
           Running in demo mode (no backend connected) — use join code{' '}
-          <strong style={{ color: '#86efac' }}>{DEMO_ACTIVITY_SET.joinCode}</strong> to try the bundled WildWatch activity.
+          <strong style={{ color: '#86efac' }}>{DEMO_ACTIVITY_SET.joinCode}</strong> to try the bundled demo activity.
           Progress is saved on this device only.
         </div>
       )}

@@ -52,7 +52,11 @@ button, input, select, textarea { font-family: inherit; }
   pointer-events: none;
 }
 .topbar-content { pointer-events: all; padding: 10px 14px 12px; }
-.tb-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+.tb-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; gap: 10px; }
+/* min-width: 0 lets this side shrink/ellipsize instead of pushing the
+   GPS badge off-screen when the activity name or app name is long. */
+.tb-left { min-width: 0; flex: 1; }
+.tb-title, .tb-heading { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-title { font-size: 9px; letter-spacing: 4px; color: var(--amber); text-transform: uppercase; }
 .tb-heading { font-size: 19px; font-weight: bold; color: var(--text-bright); }
 .gps-badge { font-size: 10px; color: var(--muted); text-align: right; }

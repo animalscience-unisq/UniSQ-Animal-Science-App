@@ -1,5 +1,6 @@
 import type { GpsStatus } from '../hooks/useGeolocation';
 import type { StationFilter } from '../stores/activityStore';
+import { useBrandingStore } from '../stores/brandingStore';
 
 interface TopBarProps {
   title: string;
@@ -26,14 +27,15 @@ export default function TopBar({
 }: TopBarProps) {
   const gps = GPS_LABEL[gpsStatus];
   const gpsText = gpsStatus === 'active' && gpsAccuracy != null ? `GPS active ±${Math.round(gpsAccuracy)}m` : gps.text;
+  const appName = useBrandingStore((s) => s.appName);
 
   return (
     <div className="topbar">
       <div className="topbar-content">
         <div className="tb-row">
-          <div>
+          <div className="tb-left">
             <div className="tb-title">{title}</div>
-            <div className="tb-heading">🦘 WildWatch</div>
+            <div className="tb-heading">🦘 {appName}</div>
           </div>
           <div>
             <div className="gps-badge">
