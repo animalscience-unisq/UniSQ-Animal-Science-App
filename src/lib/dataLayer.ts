@@ -347,10 +347,26 @@ export const dataLayer = {
     if (!BACKEND_ENABLED) throw new Error('Connect a Supabase backend to enable lecturer accounts.');
     const { data, error } = await supabase!.auth.signInWithPassword({ email, password });
     if (error || !data.user) throw error ?? new Error('sign in failed');
-    const { data: profile } = await supabase!.from('profiles').select('*').eq('id', data.user.id).single();
-    if (!profile || profile.role !== 'lecturer') {
+    const { data: profile, error: profileError } = await supabase!
+      .from('profiles')
+      .select('*')
+      .eq('id', data.user.id)
+      .maybeSingle();
+    // Surface the REAL database error instead of collapsing every
+    // failure mode into the same generic message — this previously
+    // masked permission/RLS problems, making them indistinguishable
+    // from an account that genuinely isn't a lecturer.
+    if (profileError) {
       await supabase!.auth.signOut();
-      throw new Error('This account is not registered as a lecturer.');
+      throw new Error(`Could not read your profile (${profileError.code ?? '?'}: ${profileError.message}). This is usually a database permissions (RLS) issue, not a password problem.`);
+    }
+    if (!profile) {
+      await supabase!.auth.signOut();
+      throw new Error('Signed in, but no profile row exists for this account yet. Try signing in again — a profile is normally created automatically on first sign-in.');
+    }
+    if (profile.role !== 'lecturer') {
+      await supabase!.auth.signOut();
+      throw new Error(`This account is not registered as a lecturer (current role: "${profile.role}").`);
     }
     return { id: data.user.id, email: data.user.email ?? email, displayName: profile.display_name ?? email };
   },
