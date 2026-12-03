@@ -13,6 +13,8 @@ export function activitySetFromRow(row: Record<string, any>): ActivitySet {
     proximityMetres: row.proximity_metres ?? 40,
     isActive: row.is_active ?? true,
     lecturerId: row.lecturer_id ?? undefined,
+    kind: row.kind ?? 'field',
+    simulatorKey: row.simulator_key ?? undefined,
   };
 }
 
@@ -29,6 +31,8 @@ export function activitySetToRow(set_: Partial<ActivitySet> & { lecturerId?: str
   if (set_.proximityMetres !== undefined) row.proximity_metres = set_.proximityMetres;
   if (set_.isActive !== undefined) row.is_active = set_.isActive;
   if (set_.lecturerId !== undefined) row.lecturer_id = set_.lecturerId;
+  if (set_.kind !== undefined) row.kind = set_.kind;
+  if (set_.simulatorKey !== undefined) row.simulator_key = set_.simulatorKey;
   return row;
 }
 

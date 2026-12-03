@@ -3,6 +3,7 @@ import { dataLayer } from './lib/dataLayer';
 import * as offline from './lib/offlineDb';
 import { applyBranding, fetchBranding } from './lib/branding';
 import { useBrandingStore } from './stores/brandingStore';
+import { findSimulator } from './lib/simulators';
 import { useGeolocation } from './hooks/useGeolocation';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useProximity } from './hooks/useProximity';
@@ -172,10 +173,46 @@ export default function App() {
     ? activity.stations.find((s) => s.id === panel.stationId)
     : null;
 
+  const simulator = activity && activity.set.kind === 'simulator' ? findSimulator(activity.set.simulatorKey) : null;
+
   return (
     <div className="app-shell">
       {showJoinScreen ? (
         <JoinScreen onJoin={handleJoin} error={joinError} busy={joinBusy} onOpenLogin={() => setLoginOpen(true)} />
+      ) : activity!.set.kind === 'simulator' ? (
+        <>
+          {simulator ? (
+            <iframe
+              key={activity!.set.id}
+              src={simulator.path}
+              title={activity!.set.name}
+              style={{ position: 'fixed', inset: 0, width: '100%', height: '100%', border: 'none', zIndex: 1, background: '#000' }}
+            />
+          ) : (
+            <div className="center-scrim" style={{ display: 'flex' }}>
+              <div style={{ color: '#ef4444', textAlign: 'center', maxWidth: 300 }}>
+                This activity references a simulator ("{activity!.set.simulatorKey ?? 'none'}") that isn't bundled in this build.
+              </div>
+            </div>
+          )}
+          <div style={{ position: 'fixed', top: 'max(10px, env(safe-area-inset-top, 10px))', right: 10, zIndex: 6, display: 'flex', gap: 8 }}>
+            <button
+              onClick={() => {
+                if (lecturer) openPanel({ screen: 'admin' });
+                else setLoginOpen(true);
+              }}
+              style={{ background: 'rgba(10,26,13,0.85)', border: '1px solid rgba(192,132,252,0.4)', color: '#c084fc', fontSize: 11, borderRadius: 8, padding: '6px 10px', cursor: 'pointer' }}
+            >
+              🔒 Admin
+            </button>
+            <button
+              onClick={handleLeave}
+              style={{ background: 'rgba(10,26,13,0.85)', border: '1px solid rgba(239,68,68,0.4)', color: '#ef4444', fontSize: 11, borderRadius: 8, padding: '6px 10px', cursor: 'pointer' }}
+            >
+              ✕ Leave
+            </button>
+          </div>
+        </>
       ) : (
         <>
           <MapView

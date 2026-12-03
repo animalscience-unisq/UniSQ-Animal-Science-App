@@ -18,6 +18,7 @@ export const DEMO_ACTIVITY_SET: ActivitySet = {
   defaultZoom: 18,
   proximityMetres: 40,
   isActive: true,
+  kind: 'field',
 };
 
 export const DEMO_SITES: Site[] = [

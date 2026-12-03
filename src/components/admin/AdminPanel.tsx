@@ -12,6 +12,7 @@ import LecturersTab from './LecturersTab';
 import { fetchBranding, type BrandingInfo } from '../../lib/branding';
 import { randomJoinCode } from '../../lib/geo';
 import { DEMO_ACTIVITY_SET } from '../../lib/demoData';
+import { SIMULATORS } from '../../lib/simulators';
 import type { ActivitySet, Site, Station } from '../../types';
 
 type Tab = 'overview' | 'stations' | 'rescues' | 'drag' | 'edit' | 'add' | 'bounds' | 'branding' | 'lecturers';
@@ -27,6 +28,12 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'branding', label: 'Icon' },
   { id: 'lecturers', label: 'Lecturers' },
 ];
+
+// 'simulator'-kind activities have no sites/stations of their own —
+// everything that manages those (Behaviour/Rescue/Drag/Edit/Add/
+// Bounds) doesn't apply and is hidden, leaving just the tabs that
+// still make sense for any activity.
+const FIELD_ONLY_TABS: Tab[] = ['stations', 'rescues', 'drag', 'edit', 'add', 'bounds'];
 
 const DEMO_SET_ID = 'demo-wildwatch';
 
@@ -54,6 +61,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
   const [mySets, setMySets] = useState<ActivitySet[]>([]);
   const [importing, setImporting] = useState(false);
   const [creatingBlank, setCreatingBlank] = useState(false);
+  const [creatingSimulator, setCreatingSimulator] = useState(false);
   const [branding, setBranding] = useState<BrandingInfo | null>(null);
 
   const [settingsName, setSettingsName] = useState(activity?.set.name ?? '');
@@ -156,10 +164,49 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
     }
   };
 
+  // Creates a new activity set backed by a bundled simulator page
+  // (an iframe, not a map) instead of real-world sites/stations — see
+  // src/lib/simulators.ts for the registry of available ones.
+  const handleCreateSimulator = async () => {
+    if (!lecturer) {
+      showMessage('Sign in as a lecturer to create a new activity set.');
+      return;
+    }
+    const sim = SIMULATORS[0];
+    setCreatingSimulator(true);
+    try {
+      const created = await dataLayer.createActivitySet(lecturer.id, {
+        name: sim.label,
+        description: '',
+        joinCode: randomJoinCode(),
+        centre: activity?.set.centre ?? DEMO_ACTIVITY_SET.centre,
+        defaultZoom: activity?.set.defaultZoom ?? DEMO_ACTIVITY_SET.defaultZoom,
+        proximityMetres: 40,
+        isActive: true,
+        kind: 'simulator',
+        simulatorKey: sim.key,
+      });
+      const bundle = { set: created, sites: [], stations: [] };
+      setActivity(bundle);
+      setMySets((prev) => [created, ...prev]);
+      setTab('overview');
+      showMessage(`Created "${created.name}" — join code ${created.joinCode}.`);
+    } catch (e) {
+      showMessage(e instanceof Error ? e.message : 'Could not create that activity.');
+    } finally {
+      setCreatingSimulator(false);
+    }
+  };
+
   const handleSwitchSet = async (setId: string) => {
     const bundle = await dataLayer.loadActivity(setId);
     if (bundle) {
       setActivity(bundle);
+      // The tab being viewed might not apply to the activity just
+      // switched to (e.g. "Add" while switching to a simulator, which
+      // has no stations) — fall back to Overview rather than leave a
+      // hidden tab selected.
+      if (bundle.set.kind === 'simulator' && FIELD_ONLY_TABS.includes(tab)) setTab('overview');
       showMessage(`Switched to "${bundle.set.name}"`);
     }
   };
@@ -257,7 +304,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
           one. Tabs that do need an activity set show needsActivityCard
           instead of their normal content until one is open. */}
       <div className="adm-tabs">
-        {TABS.map((t) => (
+        {TABS.filter((t) => activity?.set.kind !== 'simulator' || !FIELD_ONLY_TABS.includes(t.id)).map((t) => (
           <button key={t.id} className={`atab${tab === t.id ? ' on' : ''}`} onClick={() => setTab(t.id)}>{t.label}</button>
         ))}
       </div>
@@ -275,6 +322,9 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
                 <div className="flabel">Join code</div>
                 <div style={{ fontSize: 22, fontWeight: 'bold', letterSpacing: 4, color: '#f0fdf4' }}>{activity.set.joinCode}</div>
                 <div style={{ fontSize: 11, color: '#6b9e70', marginTop: 4 }}>Give this code to students on the join screen.</div>
+                {activity.set.kind === 'simulator' && (
+                  <div style={{ fontSize: 10, color: '#c084fc', marginTop: 6, letterSpacing: 1, textTransform: 'uppercase' }}>🕹 Simulator activity — no map or stations</div>
+                )}
               </div>
 
               {BACKEND_ENABLED && (
@@ -290,6 +340,11 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
               {BACKEND_ENABLED && (
                 <button className="adm-btn" onClick={handleCreateBlank} disabled={creatingBlank}>
                   {creatingBlank ? 'Creating…' : '✨ Start a brand new, empty activity set'}
+                </button>
+              )}
+              {BACKEND_ENABLED && (
+                <button className="adm-btn" onClick={handleCreateSimulator} disabled={creatingSimulator}>
+                  {creatingSimulator ? 'Creating…' : '🕹 Add the Yards & Loading Simulator as a new activity'}
                 </button>
               )}
 
@@ -376,6 +431,9 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
                     </button>
                     <button className="adm-btn" onClick={handleCreateBlank} disabled={creatingBlank}>
                       {creatingBlank ? 'Creating…' : '✨ Start a brand new, empty activity'}
+                    </button>
+                    <button className="adm-btn" onClick={handleCreateSimulator} disabled={creatingSimulator}>
+                      {creatingSimulator ? 'Creating…' : '🕹 Add the Yards & Loading Simulator'}
                     </button>
                   </>
                 ) : (

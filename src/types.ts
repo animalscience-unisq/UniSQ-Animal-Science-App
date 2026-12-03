@@ -85,6 +85,13 @@ export interface Site {
   color: string;
 }
 
+// 'field' is the original GPS walk-around-with-a-map activity (sites +
+// stations). 'simulator' is a self-contained, non-GPS interactive page
+// (e.g. a canvas minigame) embedded in an iframe instead — it has no
+// sites/stations of its own; `simulatorKey` picks which bundled page
+// from src/lib/simulators.ts to show.
+export type ActivityKind = 'field' | 'simulator';
+
 export interface ActivitySet {
   id: string;
   name: string;
@@ -95,6 +102,8 @@ export interface ActivitySet {
   proximityMetres: number;
   isActive: boolean;
   lecturerId?: string;
+  kind: ActivityKind;
+  simulatorKey?: string;
 }
 
 export interface Participant {
